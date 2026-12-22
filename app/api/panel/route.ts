@@ -19,8 +19,19 @@ export async function GET(request: Request) {
     const at = new URL(request.url).searchParams.get("at");
     if (at !== null && !SLUG.test(at)) return NextResponse.json({ ok: false }, { status: 400 });
     type Row = { slug: string; name: string; waiting: number; ready: number; longestWaitSeconds: number; longestReadyWaitSeconds: number; stale: boolean };
-    const { rows } = await db().query<{ panel: Row[] | null }>("SELECT web_panel() AS panel");
-    const locations = (rows[0].panel ?? []).filter((l) => at === null || l.slug === at);
+    const [{ rows }, colours] = await Promise.all([
+      db().query<{ panel: Row[] | null }>("SELECT web_panel() AS panel"),
+      db().query<{ slug: string; accent: string }>("SELECT slug, accent FROM locations"),
+    ]);
+    // Each restaurant's own colour from the settings page, so the sign can match the brand:
+    // as "#rrggbb" and as [red, green, blue] for a program that would rather not parse hex.
+    const colour = new Map(colours.rows.map((c) => [c.slug, /^#[0-9a-f]{6}$/i.test(c.accent) ? c.accent.toLowerCase() : "#d9480f"]));
+    const locations = (rows[0].panel ?? [])
+      .filter((l) => at === null || l.slug === at)
+      .map((l) => {
+        const hex = colour.get(l.slug) ?? "#d9480f";
+        return { ...l, color: hex, rgb: [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) };
+      });
     if (at !== null && locations.length === 0) return NextResponse.json({ ok: false }, { status: 404 });
     return NextResponse.json(
       {

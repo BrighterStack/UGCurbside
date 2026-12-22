@@ -157,11 +157,13 @@ only its hash is stored; the address answers 503 until one exists and 401 for a 
 ```json
 { "ok": true, "waiting": 2, "ready": 1,
   "locations": [{ "slug": "bun", "name": "Bun Burger", "waiting": 2, "ready": 1,
-                  "longestWaitSeconds": 410, "longestReadyWaitSeconds": 95, "stale": false }] }
+                  "longestWaitSeconds": 410, "longestReadyWaitSeconds": 95, "stale": false,
+                  "color": "#d9480f", "rgb": [217, 72, 15] }] }
 ```
 
 `waiting` is guests checked in and not yet handed their order; `ready` is how many of those have a
 ready order; `stale` means Toast has not been pulled for 2 minutes, so `ready` may be behind.
+`color` / `rgb` is the restaurant's colour from the settings page, so the sign can match the brand.
 Counts only: no order numbers, cars or phone details. Ask every 5 to 10 seconds.
 
 ## Not yet checked against live Toast
