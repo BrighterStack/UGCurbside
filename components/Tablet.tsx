@@ -17,6 +17,12 @@ type Mode = "loading" | "unpaired" | "idle" | "running";
 
 const POLL_MS = 3000;
 const CHIME_MS = 4000;
+
+/**
+ * A waiting guest shows on the board straight away, but the tablet only chimes once there is
+ * something to do: the order is ready to take out, or it was cancelled and someone has to tell them.
+ */
+const needsAlert = (a: { acknowledged: boolean; ready: boolean; voided: boolean }) => !a.acknowledged && (a.ready || a.voided);
 const UNREACHABLE_AFTER_MS = 10_000;
 const SYNC_STALE_AFTER_MS = 2 * 60_000;
 
@@ -89,7 +95,7 @@ export default function Tablet() {
   const now = Date.now() + clockOffset.current;
   const syncStale = !!board && (!board.lastSyncAt || now - new Date(board.lastSyncAt).getTime() > SYNC_STALE_AFTER_MS);
   const problem = signedOut ? "signedout" : unreachable ? "server" : syncStale ? "sync" : null;
-  const ringing = mode === "running" && !!board?.arrivals.some((a) => !a.acknowledged);
+  const ringing = mode === "running" && !!board?.arrivals.some(needsAlert);
 
   // The chime repeats until someone taps the card. A failure sounds too: a silent tablet is worse than paper.
   useEffect(() => {
@@ -240,10 +246,10 @@ export default function Tablet() {
         {!signedOut && board?.arrivals.map((a) => {
           const minutes = Math.max(0, Math.floor((now - new Date(a.checkedInAt).getTime()) / 60_000));
           return (
-            <article key={a.id} className={`card${a.acknowledged ? "" : " ringing"}${minutes >= 10 ? " overdue" : minutes >= 5 ? " slow" : ""}`} onClick={() => !a.acknowledged && act("ack", a.id)}>
+            <article key={a.id} className={`card${needsAlert(a) ? " ringing" : ""}${!a.ready && !a.voided ? " preparing" : ""}${minutes >= 10 ? " overdue" : minutes >= 5 ? " slow" : ""}`} onClick={() => needsAlert(a) && act("ack", a.id)}>
               <div className="top">
                 <span className="number">#{a.orderNumber}</span>
-                {a.voided ? <span className="badge cancelled">Cancelled</span> : a.ready && <span className="badge">Ready</span>}
+                {a.voided ? <span className="badge cancelled">Cancelled</span> : a.ready ? <span className="badge">Ready</span> : <span className="badge preparing">Not ready yet</span>}
               </div>
               <p className="spot">Spot {a.spot}</p>
               <p className="car">{a.car}</p>
@@ -255,7 +261,7 @@ export default function Tablet() {
           );
         })}
         {board && board.arrivals.length === 0 && !problem && (
-          <p className="empty">No one waiting<span>New arrivals appear here with a chime</span></p>
+          <p className="empty">No one waiting<span>Guests appear here when they arrive. It chimes when their order is ready.</span></p>
         )}
       </div>
     </main>

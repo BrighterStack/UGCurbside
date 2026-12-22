@@ -373,3 +373,5 @@ a { color: inherit; }
 .admin .scroll { overflow-x: auto; }
 .admin .pill.wait { background: #ffe3a3; color: #5c3d00; }
 .admin tr.here td { background: color-mix(in srgb, #ffb400 9%, transparent); }
+.tablet .badge.preparing { background: #e4e4e7; color: #333; }
+.tablet .card.preparing { background: #f4f4f5; }
