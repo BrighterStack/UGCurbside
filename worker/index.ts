@@ -1,7 +1,9 @@
 // Private sync worker: copies today's curbside orders from Toast into the curbside
 // database every ~30 seconds. It has no HTTP server and only ever reads from Toast.
+import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { open } from "../lib/secret-box";
+import { type Alert, type AlertTarget, AlertTracker, sendAlert } from "./alerts";
 import { ToastClient } from "./toast";
 import { writeOrders } from "./sync";
 
@@ -16,84 +18,142 @@ function env(name: string): string {
   return value;
 }
 
-type Location = { id: number; slug: string; toast_restaurant_guid: string; business_date: number };
+type Location = { id: number; slug: string; name: string; toast_restaurant_guid: string; business_date: number };
 type SyncState = { businessDate: number; lastFullAt: number; lastSyncAt: number };
-
-type ToastKeys = { host: string; clientId: string; clientSecret: string };
+type Settings = { toast: { host: string; clientId: string; clientSecret: string } | null; alerts: AlertTarget | null };
 
 /**
- * The Toast keys: the ones saved on the settings page (encrypted there, opened here with
- * SETTINGS_KEY), or else the TOAST_* variables. Null until both the ID and the secret exist.
+ * What the settings page holds for the worker: the Toast keys and where alerts go. Secrets are
+ * encrypted there and opened here with SETTINGS_KEY. The TOAST_* variables still work when
+ * nothing is saved.
  */
-async function toastKeys(db: Pool): Promise<ToastKeys | null> {
-  const { rows } = await db.query<{ name: string; value: string }>("SELECT * FROM worker_toast_settings()");
+async function readSettings(db: Pool): Promise<Settings> {
+  const { rows } = await db.query<{ name: string; value: string }>("SELECT * FROM worker_settings()");
   const saved = new Map(rows.map((r) => [r.name, r.value]));
   const sealed = (name: string) => (saved.has(name) ? open(saved.get(name)!) : undefined);
   const clientId = sealed("toast_client_id") ?? process.env.TOAST_CLIENT_ID;
   const clientSecret = sealed("toast_client_secret") ?? process.env.TOAST_CLIENT_SECRET;
-  if (!clientId || !clientSecret) return null;
-  return { host: saved.get("toast_api_host") ?? process.env.TOAST_API_HOST ?? "https://ws-api.toasttab.com", clientId, clientSecret };
+  const url = saved.get("bunos_alert_url");
+  const key = sealed("bunos_alert_key");
+  return {
+    toast: clientId && clientSecret
+      ? { host: saved.get("toast_api_host") ?? process.env.TOAST_API_HOST ?? "https://ws-api.toasttab.com", clientId, clientSecret }
+      : null,
+    alerts: url && /^https:\/\//i.test(url) && key ? { url, key } : null,
+  };
 }
+
+/** A short, plain reason. Network failures and timeouts all read as "could not be reached". */
+const reason = (err: unknown) => {
+  const message = err instanceof Error ? err.message : "unknown error";
+  return (/^fetch failed$|timed? ?out|aborted/i.test(message) ? "Toast could not be reached" : message).slice(0, 200);
+};
 
 async function main() {
   const db = new Pool({ connectionString: env("WORKER_DATABASE_URL"), max: 3 });
+  const tracker = new AlertTracker();
+  const state = new Map<number, SyncState>();
   let toast: ToastClient | null = null;
   let keysInUse: string | null = null; // null until the first look, so the first pass always says where it stands
-  let said = "";
-  const say = (message: string) => { if (message !== said) console.log((said = message)); };
-  const state = new Map<number, SyncState>();
+  let toastProblem: string | null = null; // why Toast cannot be used at all, if it cannot
+  let lastLoginCheckAt = 0;
   let lastCleanupAt = 0;
+  let said = "";
   let stopping = false;
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => { stopping = true; });
+  const say = (message: string) => { if (message !== said) console.log((said = message)); };
+  const report = (key: string, ok: boolean, detail: string) =>
+    db.query("SELECT worker_report($1, $2, $3)", [key, ok, detail]).catch((err) => console.error("could not record health:", reason(err)));
+  const deliver = async (target: AlertTarget | null, alert: Alert) => {
+    const result = await sendAlert(target, alert);
+    console.log(`alert ${result.detail}`);
+    await report("alert", result.ok, result.detail);
+  };
 
   console.log("sync worker started");
   while (!stopping) {
     const startedAt = Date.now();
     try {
       // Keys changed on the settings page are picked up on the next pass, with no restart.
-      const keys = await toastKeys(db);
-      const fingerprint = keys ? `${keys.host}|${keys.clientId}|${keys.clientSecret}` : "";
-      if (fingerprint !== keysInUse) {
-        keysInUse = fingerprint;
-        toast = keys ? new ToastClient(keys.host, keys.clientId, keys.clientSecret) : null;
-        state.clear();
-        say(keys ? "Toast keys loaded" : "waiting: the Toast keys are not set yet (settings page, API keys)");
+      let settings: Settings = { toast: null, alerts: null };
+      try {
+        settings = await readSettings(db);
+        const fingerprint = settings.toast ? `${settings.toast.host}|${settings.toast.clientId}|${settings.toast.clientSecret}` : "";
+        if (fingerprint !== keysInUse) {
+          keysInUse = fingerprint;
+          toast = settings.toast ? new ToastClient(settings.toast.host, settings.toast.clientId, settings.toast.clientSecret) : null;
+          state.clear();
+          lastLoginCheckAt = 0;
+        }
+        toastProblem = toast ? null : "The Toast keys are not set (settings page, API keys)";
+      } catch (err) {
+        toast = null;
+        keysInUse = null;
+        toastProblem = `The saved keys could not be read: ${reason(err)}`;
       }
+
+      // Prove the keys by signing in to Toast: when they change, and every 5 minutes after.
+      if (toast && Date.now() - lastLoginCheckAt > 5 * 60_000) {
+        lastLoginCheckAt = Date.now();
+        try {
+          await toast.login();
+        } catch (err) {
+          toastProblem = reason(err);
+          lastLoginCheckAt = Date.now() - 4.5 * 60_000; // while it fails, try again in 30 seconds
+        }
+      }
+      say(toastProblem ? `waiting: ${toastProblem}` : "Toast sign-in works");
+      await report("toast", !toastProblem, toastProblem ?? "Signed in to Toast");
+
+      if ((await db.query("SELECT worker_take_alert_test() AS asked")).rows[0].asked) {
+        await deliver(settings.alerts, {
+          id: randomUUID(), type: "test", slug: "test", name: "Test", title: "Test alert from Curbside. Nothing is wrong.",
+          detail: "An admin pressed Send a test alert.", createdAt: new Date().toISOString(),
+        });
+      }
+
       const { rows: locations } = await db.query<Location>(
-        `SELECT id, slug, toast_restaurant_guid, current_business_date(id) AS business_date
+        `SELECT id, slug, name, toast_restaurant_guid, current_business_date(id) AS business_date
          FROM locations WHERE toast_restaurant_guid IS NOT NULL`,
       );
-      const client = toast;
-      for (const location of client ? locations : []) {
-        try {
-          const prev = state.get(location.id);
-          const now = Date.now();
-          const full = !prev || prev.businessDate !== location.business_date
-            || now - prev.lastFullAt > FULL_SYNC_EVERY_MS
-            || now - prev.lastSyncAt > 30 * 60_000;
-          const orders = full
-            ? await client!.ordersForBusinessDate(location.toast_restaurant_guid, location.business_date)
-            : await client!.ordersModifiedBetween(
-                location.toast_restaurant_guid, new Date(prev.lastSyncAt - OVERLAP_MS), new Date(now + 60_000));
-          const written = await writeOrders(db, location.id, location.business_date, orders);
-          state.set(location.id, {
-            businessDate: location.business_date,
-            lastFullAt: full ? now : prev!.lastFullAt,
-            lastSyncAt: now,
-          });
-          if (full) console.log(`${location.slug}: full sync, ${written} curbside orders`);
-        } catch (err) {
-          // One restaurant failing must not stop the other. worker_status is left alone, so the
-          // tablet's warning and the outage alert fire on their own.
-          console.error(`${location.slug}: sync failed:`, err instanceof Error ? err.message : err);
+      tracker.keepOnly(locations.map((l) => l.slug));
+      for (const location of locations) {
+        let problem = toastProblem;
+        if (!problem && toast) {
+          try {
+            const prev = state.get(location.id);
+            const now = Date.now();
+            const full = !prev || prev.businessDate !== location.business_date
+              || now - prev.lastFullAt > FULL_SYNC_EVERY_MS
+              || now - prev.lastSyncAt > 30 * 60_000;
+            const orders = full
+              ? await toast.ordersForBusinessDate(location.toast_restaurant_guid, location.business_date)
+              : await toast.ordersModifiedBetween(
+                  location.toast_restaurant_guid, new Date(prev.lastSyncAt - OVERLAP_MS), new Date(now + 60_000));
+            const written = await writeOrders(db, location.id, location.business_date, orders);
+            state.set(location.id, {
+              businessDate: location.business_date,
+              lastFullAt: full ? now : prev!.lastFullAt,
+              lastSyncAt: now,
+            });
+            if (full) console.log(`${location.slug}: full sync, ${written} curbside orders`);
+          } catch (err) {
+            // One restaurant failing must not stop the other. worker_status is left alone, so the
+            // tablet's warning fires on its own.
+            problem = reason(err);
+            console.error(`${location.slug}: sync failed:`, problem);
+          }
         }
+        await report(`toast:${location.slug}`, !problem, problem ?? "Orders pulled");
+        const alert = tracker.observe(location.slug, location.name, !problem, problem ?? "");
+        if (alert) await deliver(settings.alerts, alert);
       }
       if (Date.now() - lastCleanupAt > CLEANUP_EVERY_MS) {
         await db.query("SELECT nightly_cleanup()");
         lastCleanupAt = Date.now();
       }
     } catch (err) {
-      console.error("sync loop failed:", err instanceof Error ? err.message : err);
+      console.error("sync loop failed:", reason(err));
     }
     const wait = Math.max(1000, SYNC_EVERY_MS - (Date.now() - startedAt));
     await new Promise((resolve) => setTimeout(resolve, wait));

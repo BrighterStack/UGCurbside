@@ -15,6 +15,7 @@ type Overview = {
   tablets: Tablet[];
   admins: { email: string; addedAt: string }[];
   events: { at: string; who: string; what: string }[];
+  health: Record<string, { ok: boolean; detail: string; at: string; since: string }>;
   now: string;
 };
 
@@ -24,6 +25,11 @@ const KEYS: { name: string; label: string; hint: string; secret: boolean }[] = [
   { name: "toast_api_host", label: "Toast address", hint: "Leave empty for https://ws-api.toasttab.com", secret: false },
   { name: "turnstile_site_key", label: "Turnstile site key", hint: "Cloudflare's public key for the bot check on the guest page.", secret: false },
   { name: "turnstile_secret_key", label: "Turnstile secret key", hint: "Until this is set, guest check-in is refused.", secret: true },
+];
+
+const ALERT_KEYS: typeof KEYS = [
+  { name: "bunos_alert_url", label: "BunOS alerts address", hint: "The https address BunOS gives for incoming alerts.", secret: false },
+  { name: "bunos_alert_key", label: "BunOS alerts key", hint: "The key BunOS makes for this purpose. Used only by the worker.", secret: true },
 ];
 
 const when = (at: string | null) => (at ? new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "never");
@@ -62,7 +68,12 @@ export default function AdminSettings({ admin }: { admin: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [send]);
 
-  useEffect(() => { load(); }, [load]);
+  // Kept fresh, so a Toast problem or a test alert's result shows up without reloading.
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 20_000);
+    return () => clearInterval(timer);
+  }, [load]);
 
   /** Runs one change, says how it went, and reloads the page's data. */
   async function act(payload: Record<string, unknown>, done: string) {
@@ -105,7 +116,10 @@ export default function AdminSettings({ admin }: { admin: string }) {
           <h1>Curbside settings</h1>
           <p className="who">Signed in as {admin}</p>
         </div>
-        <button className="btn ghost" onClick={signOut}>Sign out</button>
+        <nav className="row">
+          <a className="btn ghost" href="/admin/orders">Orders</a>
+          <button className="btn ghost" onClick={signOut}>Sign out</button>
+        </nav>
       </header>
 
       {flash && <p className={`notice flash ${flash.ok ? "good" : "bad"}`} role="status">{flash.text}</p>}
@@ -136,6 +150,7 @@ export default function AdminSettings({ admin }: { admin: string }) {
           Saved keys are encrypted and are never shown again: paste a new value to replace one. A change is picked up within about 30 seconds, with no redeploy.
         </p>
         {!canSaveKeys && <p className="notice bad">Keys cannot be saved yet: the SETTINGS_KEY variable is missing on the web service.</p>}
+        <Health title="Toast connection" entry={data.health.toast} now={data.now} waiting="The sync worker has not reported yet." />
         {KEYS.map((k) => <KeyRow key={k.name} spec={k} setting={data.settings[k.name]} busy={busy} act={act} />)}
         <div className="item">
           <div className="row spread">
@@ -149,6 +164,28 @@ export default function AdminSettings({ admin }: { admin: string }) {
             }}>Make a new token</button>
           </div>
           {once?.kind === "token" && <p className="once">{once.note}<code className="long">{once.value}</code></p>}
+        </div>
+      </section>
+
+      <section>
+        <h2>Alerts</h2>
+        <p className="hint">
+          If orders cannot be pulled from Toast for a restaurant for 2 minutes, the worker sends an alert to BunOS, which delivers the message.
+          It reminds every 30 minutes while the problem lasts and says when it is fixed. Until the address and key below are set, problems show here and on the tablet, but nobody is messaged.
+        </p>
+        {data.locations.filter((l) => l.toastGuid).map((l) => (
+          <Health key={l.slug} title={`${l.name}: pulling orders`} entry={data.health[`toast:${l.slug}`]} now={data.now} waiting="No pull has been tried yet." />
+        ))}
+        {data.locations.every((l) => !l.toastGuid) && <p className="notice bad">No restaurant has a Toast restaurant ID yet, so nothing is being pulled and nothing can alert.</p>}
+        {ALERT_KEYS.map((k) => <KeyRow key={k.name} spec={k} setting={data.settings[k.name]} busy={busy} act={act} />)}
+        <div className="item">
+          <div className="row spread">
+            <div>
+              <h3>Last alert</h3>
+              <p className="meta">{data.health.alert ? `${data.health.alert.detail} · ${ago(data.health.alert.at, data.now)}` : "None sent yet."}</p>
+            </div>
+            <button className="btn ghost" disabled={busy} onClick={() => act({ action: "test_alert" }, "Test alert asked for. The worker sends it within 30 seconds; the result appears under Last alert.")}>Send a test alert</button>
+          </div>
         </div>
       </section>
 
@@ -215,6 +252,17 @@ export default function AdminSettings({ admin }: { admin: string }) {
         </ul>
       </section>
     </main>
+  );
+}
+
+function Health({ title, entry, now, waiting }: { title: string; entry: Overview["health"][string] | undefined; now: string; waiting: string }) {
+  // A report older than 2 minutes means the worker itself has stopped.
+  const stale = entry ? new Date(now).getTime() - new Date(entry.at).getTime() > 120_000 : false;
+  return (
+    <div className="item">
+      <h3>{title} <span className={`pill ${!entry ? "" : entry.ok && !stale ? "on" : "off"}`}>{!entry ? "Unknown" : stale ? "Worker not reporting" : entry.ok ? "Working" : "Not working"}</span></h3>
+      <p className="meta">{entry ? `${entry.detail} · checked ${ago(entry.at, now)}${entry.ok ? "" : ` · failing since ${when(entry.since)}`}` : waiting}</p>
+    </div>
   );
 }
 

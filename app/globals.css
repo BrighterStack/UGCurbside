@@ -365,3 +365,11 @@ a { color: inherit; }
 .admin .btn.google { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 13px; text-decoration: none; }
 .admin .or { display: flex; align-items: center; gap: 12px; margin: 16px 0; font-size: 0.85rem; color: var(--muted); }
 .admin .or::before, .admin .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.admin.wide { max-width: 1100px; }
+.admin a.btn { text-decoration: none; display: inline-block; }
+.admin .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 14px 0; }
+.admin .stats div { padding: 12px 14px; border-radius: 12px; background: var(--bg); font-size: 0.85rem; color: var(--muted); }
+.admin .stats strong { display: block; font-size: 1.6rem; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; }
+.admin .scroll { overflow-x: auto; }
+.admin .pill.wait { background: #ffe3a3; color: #5c3d00; }
+.admin tr.here td { background: color-mix(in srgb, #ffb400 9%, transparent); }

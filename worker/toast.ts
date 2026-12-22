@@ -37,6 +37,12 @@ export class ToastClient {
     return this.token.value;
   }
 
+  /** Signs in to Toast, to prove the keys work. Throws with the reason if they do not. */
+  async login(): Promise<void> {
+    this.token = null;
+    await this.accessToken();
+  }
+
   private async ordersPage(restaurantGuid: string, params: Record<string, string>, page: number): Promise<ToastOrder[]> {
       const query = new URLSearchParams({ ...params, pageSize: String(PAGE_SIZE), page: String(page) });
       const res = await fetch(`${this.host}/orders/v2/ordersBulk?${query}`, {

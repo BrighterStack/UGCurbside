@@ -56,7 +56,7 @@ test("the web role cannot read tables or list orders", { skip }, async () => {
   for (const sql of ["SELECT * FROM orders", "SELECT * FROM arrivals", "SELECT * FROM devices", "SELECT * FROM attempts",
                      "SELECT toast_restaurant_guid FROM locations", "DELETE FROM locations", "SELECT nightly_cleanup()", "SELECT * FROM device_events", "SELECT * FROM pair_attempts",
                      "SELECT * FROM settings", "SELECT * FROM admins", "SELECT * FROM admin_events", "SELECT * FROM location_logos",
-                     "SELECT * FROM worker_toast_settings()"]) {
+                     "SELECT * FROM worker_settings()", "SELECT * FROM worker_health"]) {
     await assert.rejects(web.query(sql), /permission denied/, sql);
   }
   assert.equal((await web.query("SELECT slug FROM locations ORDER BY id")).rows.length, 2);
@@ -199,6 +199,19 @@ test("with the phone check off, the order number alone matches, on one link for 
   assert.equal((await match(null, "40", null, "ip-two")).result, "not_found");
 });
 
+test("the admin orders page lists today's orders and arrivals, and nothing personal", { skip }, async () => {
+  const page = (await web.query("SELECT web_admin_orders() AS o")).rows[0].o;
+  const bun = page.locations.find((l: { slug: string }) => l.slug === "bun");
+  const taken = bun.orders.find((o: { number: string }) => o.number === "40");
+  assert.equal(taken.status, "picked_up");
+  assert.equal(taken.spot, "3");
+  assert.ok(taken.checkedInAt && taken.takenOutAt);
+  assert.equal(bun.orders.find((o: { number: string }) => o.number === "42").status, "voided");
+  assert.equal(page.locations.find((l: { slug: string }) => l.slug === "bao").orders.length, 2);
+  assert.deepEqual(Object.keys(taken).sort(), ["car", "checkedInAt", "expectedAt", "number", "readyAt", "seenAt", "spot", "status", "takenOutAt", "updatedAt"]);
+  assert.ok(!JSON.stringify(page).includes("5550"), "no phone digits");
+});
+
 test("nobody can walk through the day's order numbers", { skip }, async () => {
   await owner.query("INSERT INTO attempts (ip_hash, order_number, success) SELECT 'ip-walker', g::text, true FROM generate_series(1, 30) g");
   assert.equal((await match(null, "43", null, "ip-walker")).result, "rate_limited");
@@ -220,12 +233,34 @@ test("settings: the web role can save the Toast keys but never read them; only t
   assert.equal(overview.settings.toast_client_secret.updatedBy, "boss@example.test");
   assert.ok(overview.events.every((e: { what: string }) => !e.what.includes("sealed")));
 
-  assert.deepEqual((await worker.query("SELECT * FROM worker_toast_settings()")).rows, [{ name: "toast_client_secret", value: "v1.sealed-secret" }]);
+  assert.deepEqual((await worker.query("SELECT * FROM worker_settings()")).rows, [{ name: "toast_client_secret", value: "v1.sealed-secret" }]);
   for (const sql of ["SELECT web_admin_overview()", "SELECT web_secret('turnstile_secret_key')", "SELECT * FROM settings"]) {
     await assert.rejects(worker.query(sql), /permission denied/, sql);
   }
   assert.equal(await set("toast_client_secret", null), true);
-  assert.equal((await worker.query("SELECT * FROM worker_toast_settings()")).rows.length, 0);
+  assert.equal((await worker.query("SELECT * FROM worker_settings()")).rows.length, 0);
+
+  // The alerts key is the same: saved by the web role, read only by the worker.
+  assert.equal(await set("bunos_alert_key", "v1.sealed-alert-key"), true);
+  assert.equal(await set("bunos_alert_url", "https://bunos.example.test/alerts"), true);
+  assert.equal((await web.query("SELECT web_secret('bunos_alert_key') AS v")).rows[0].v, null);
+  assert.equal((await web.query("SELECT web_admin_plain_setting('bunos_alert_key') AS v")).rows[0].v, null);
+  assert.equal((await web.query("SELECT web_admin_plain_setting('bunos_alert_url') AS v")).rows[0].v, "https://bunos.example.test/alerts");
+  assert.equal((await worker.query("SELECT * FROM worker_settings()")).rows.length, 2);
+
+  assert.equal((await worker.query("SELECT worker_take_alert_test() AS t")).rows[0].t, false);
+  assert.equal(await set("alert_test_requested", "yes"), true);
+  assert.equal((await worker.query("SELECT worker_take_alert_test() AS t")).rows[0].t, true);
+  assert.equal((await worker.query("SELECT worker_take_alert_test() AS t")).rows[0].t, false, "a test is sent once");
+
+  await worker.query("SELECT worker_report('toast:bun', false, 'Toast login failed: HTTP 401')");
+  const first = (await web.query("SELECT web_admin_health() AS h")).rows[0].h["toast:bun"];
+  await worker.query("SELECT worker_report('toast:bun', false, 'Toast login failed: HTTP 401')");
+  await worker.query("SELECT worker_report('toast:bun', true, 'Orders pulled')");
+  const later = (await web.query("SELECT web_admin_health() AS h")).rows[0].h["toast:bun"];
+  assert.deepEqual([first.ok, later.ok, later.detail], [false, true, "Orders pulled"]);
+  await assert.rejects(web.query("SELECT worker_report('x', true, '')"), /permission denied/);
+  await assert.rejects(worker.query("SELECT web_admin_orders()"), /permission denied/);
 });
 
 test("admins, restaurants, logos and tablets from the settings page", { skip }, async () => {

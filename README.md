@@ -9,7 +9,7 @@ link opens this app.
 | Part | Where | Runs as |
 |------|-------|---------|
 | Guest page (`/` is the one link for every restaurant; `/bun`, `/bao` also work) | `app/page.tsx`, `app/[slug]`, `components/GuestFlow.tsx` | Web service, public |
-| Settings page (`/admin`), BunOS sign-in | `app/admin`, `app/api/admin`, `components/AdminSettings.tsx` | Web service, admins only |
+| Settings page (`/admin`) and orders page (`/admin/orders`), BunOS sign-in (password or Google) | `app/admin`, `app/api/admin`, `components/Admin*.tsx` | Web service, admins only |
 | Staff tablet page (`/tablet`) | `app/tablet`, `components/Tablet.tsx` | Web service, public |
 | Status page for BunOS (`/api/status`) | `app/api/status` | Web service, public |
 | Sync worker | `worker/` | Worker service, no public domain |
@@ -122,6 +122,24 @@ Checked in desktop Chrome: after "Tap to start" the chime plays every 4 seconds 
 untapped and stops once the card is tapped. Still to confirm on the real Android tablet: that the
 chime is loud enough at the pass, and that the screen stays on. If the browser refuses to keep the
 screen awake, the page shows a yellow notice telling staff to set the screen timeout to never.
+
+## Alerts when Toast cannot be pulled
+
+The worker signs in to Toast when the keys change and every 5 minutes, and records what it finds
+(`worker_health`); the settings page shows it as "Toast connection" and per restaurant. When a
+restaurant has not been pulled for 2 minutes the worker posts an alert to the BunOS alerts address
+saved on the settings page (same JSON shape as our other apps, `source: "curbside"`), reminds every
+30 minutes, and posts again when it recovers. "Send a test alert" on the settings page checks the
+path end to end. Until BunOS gives an alerts address and key, nobody is messaged: the problem shows
+on the settings page, the tablet turns red, and the status page goes stale.
+The worker cannot report its own death; that is what the status page below is for.
+
+The orders page lets an admin list today's orders and arrivals (number, status, spot, car, times).
+That is a deliberate exception to "the web role cannot list orders": it is reachable only through
+`web_admin_orders()`, which the app calls only for a signed-in admin.
+
+Google sign-in needs `https://<domain>/api/admin/google/callback` on the redirect list of BunOS's
+Supabase project (Authentication → URL Configuration).
 
 ## Status page
 
