@@ -289,7 +289,14 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
           {error === "rate_limited" && (
             <p className="notice bad" role="alert">Too many tries. Please wait a few minutes, or call us at {callUs}.</p>
           )}
-          {error === "bot" && <p className="notice bad" role="alert">Please complete the check above and try again.</p>}
+          {error === "bot" && (
+            <p className="notice bad" role="alert">
+              {turnstileSiteKey
+                ? "Please complete the check above and try again."
+                // No bot check is set up, so there is nothing for the guest to complete.
+                : <>Curbside check-in isn&apos;t switched on yet. Please call us at {callUs} to let us know you&apos;re here.</>}
+            </p>
+          )}
           <button className="button" disabled={!ready}>
             {busy ? "Looking…" : "Find my order"}
           </button>

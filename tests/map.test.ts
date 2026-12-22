@@ -23,8 +23,14 @@ test("keeps only the curbside fields", () => {
   });
 });
 
-test("skips orders that are not curbside", () => {
-  assert.equal(mapOrder({ ...base, curbsidePickupInfo: null }), null);
+test("every order can be picked up curbside, except delivery", () => {
+  const takeout = mapOrder({ ...base, curbsidePickupInfo: null, diningOption: { guid: "opt-takeout" } });
+  assert.equal(takeout?.orderNumber, "42");
+  assert.equal(takeout?.car, null, "no car on the order: the guest types it on arrival");
+  assert.equal(mapOrder({ ...base, deliveryInfo: { address1: "1 Main St" } }), null, "an order with delivery details");
+  const delivery = new Set(["opt-delivery"]);
+  assert.equal(mapOrder({ ...base, diningOption: { guid: "opt-delivery" } }, delivery), null, "a delivery dining option");
+  assert.ok(mapOrder({ ...base, diningOption: { guid: "opt-takeout" } }, delivery));
 });
 
 test("ready once every item is bumped, ignoring voided items", () => {

@@ -1,4 +1,4 @@
-// Private sync worker: copies today's curbside orders from Toast into the curbside
+// Private sync worker: copies today's orders (all but delivery) from Toast into the curbside
 // database every ~30 seconds. It has no HTTP server and only ever reads from Toast.
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
@@ -130,13 +130,13 @@ async function main() {
               ? await toast.ordersForBusinessDate(location.toast_restaurant_guid, location.business_date)
               : await toast.ordersModifiedBetween(
                   location.toast_restaurant_guid, new Date(prev.lastSyncAt - OVERLAP_MS), new Date(now + 60_000));
-            const written = await writeOrders(db, location.id, location.business_date, orders);
+            const written = await writeOrders(db, location.id, location.business_date, orders, await toast.deliveryOptions(location.toast_restaurant_guid));
             state.set(location.id, {
               businessDate: location.business_date,
               lastFullAt: full ? now : prev!.lastFullAt,
               lastSyncAt: now,
             });
-            if (full) console.log(`${location.slug}: full sync, ${written} curbside orders`);
+            if (full) console.log(`${location.slug}: full sync, ${written} orders (delivery left out)`);
           } catch (err) {
             // One restaurant failing must not stop the other. worker_status is left alone, so the
             // tablet's warning fires on its own.

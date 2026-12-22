@@ -3,9 +3,10 @@ import { mapOrder, type ToastOrder } from "./map";
 
 /**
  * Writes one batch of Toast orders for a location into the curbside database and
- * records the sync time. Orders from other business dates and non-curbside orders are dropped.
+ * records the sync time. Orders from other business dates and delivery orders are dropped.
  */
-export async function writeOrders(db: Pool, locationId: number, businessDate: number, orders: ToastOrder[]): Promise<number> {
+export async function writeOrders(db: Pool, locationId: number, businessDate: number, orders: ToastOrder[],
+                                  deliveryOptions: ReadonlySet<string> = new Set()): Promise<number> {
   const client = await db.connect();
   try {
     await client.query("BEGIN");
@@ -13,7 +14,7 @@ export async function writeOrders(db: Pool, locationId: number, businessDate: nu
     for (const order of orders) {
       let row;
       try {
-        row = mapOrder(order);
+        row = mapOrder(order, deliveryOptions);
       } catch {
         row = null; // one malformed order must not stop the rest
       }

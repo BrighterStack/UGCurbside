@@ -124,6 +124,12 @@ export default function AdminSettings({ admin }: { admin: string }) {
 
       {flash && <p className={`notice flash ${flash.ok ? "good" : "bad"}`} role="status">{flash.text}</p>}
 
+      {!(data.settings.turnstile_site_key && data.settings.turnstile_secret_key) && (
+        <p className="notice bad" role="alert">
+          Guests cannot check in yet: the Turnstile site key and secret key are not both set (API keys, below).
+        </p>
+      )}
+
       <section>
         <h2>Guest check-in</h2>
         <p className="hint">

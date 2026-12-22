@@ -41,7 +41,7 @@ before(async () => {
   await owner.query(`INSERT INTO devices (location_id, name, token_hash) VALUES (1, 'bun tablet', 'tok-bun'), (2, 'bao tablet', 'tok-bao')`);
   await writeOrders(worker, 1, today, [
     toastOrder(1), toastOrder(2), toastOrder(3),
-    toastOrder(9, { curbsidePickupInfo: null }),
+    toastOrder(9, { deliveryInfo: { address1: "1 Main St" } }),
     toastOrder(10, { businessDate: today - 1 }),
   ]);
 });
@@ -70,7 +70,7 @@ test("the worker role can sync orders and nothing more", { skip }, async () => {
   await worker.query("SELECT nightly_cleanup()");
 });
 
-test("only curbside orders from today are stored", { skip }, async () => {
+test("only today's orders are stored, and never delivery", { skip }, async () => {
   const { rows } = await owner.query("SELECT order_number FROM orders ORDER BY id");
   assert.deepEqual(rows.map((r) => r.order_number), ["1", "2", "3"]);
 });

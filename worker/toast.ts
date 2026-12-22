@@ -8,6 +8,7 @@ export const toastTime = (date: Date) => date.toISOString().replace("Z", "+0000"
 
 export class ToastClient {
   private token: { value: string; expiresAt: number } | null = null;
+  private delivery = new Map<string, { at: number; guids: Set<string> }>();
 
   constructor(
     private host: string,
@@ -41,6 +42,37 @@ export class ToastClient {
   async login(): Promise<void> {
     this.token = null;
     await this.accessToken();
+  }
+
+  /**
+   * The ids of the restaurant's dining options that are delivery, kept for an hour. If Toast will
+   * not say (the keys may lack the settings permission), the last known list is used, or none:
+   * orders that carry delivery details are still left out either way.
+   */
+  async deliveryOptions(restaurantGuid: string): Promise<Set<string>> {
+    const known = this.delivery.get(restaurantGuid);
+    if (known && Date.now() - known.at < 60 * 60_000) return known.guids;
+    try {
+      const res = await fetch(`${this.host}/config/v2/diningOptions`, {
+        headers: { Authorization: `Bearer ${await this.accessToken()}`, "Toast-Restaurant-External-ID": restaurantGuid },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const options = (await res.json()) as unknown;
+      const guids = new Set(
+        (Array.isArray(options) ? options : [])
+          .filter((o): o is { guid: string; behavior: string } => typeof o?.guid === "string" && o?.behavior === "DELIVERY")
+          .map((o) => o.guid),
+      );
+      this.delivery.set(restaurantGuid, { at: Date.now(), guids });
+      return guids;
+    } catch (err) {
+      console.error("could not read the dining options:", err instanceof Error ? err.message : "unknown error");
+      // Ask again in 5 minutes rather than on every pass.
+      const guids = known?.guids ?? new Set<string>();
+      this.delivery.set(restaurantGuid, { at: Date.now() - 55 * 60_000, guids });
+      return guids;
+    }
   }
 
   private async ordersPage(restaurantGuid: string, params: Record<string, string>, page: number): Promise<ToastOrder[]> {

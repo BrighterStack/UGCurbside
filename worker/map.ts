@@ -1,4 +1,5 @@
 // Turns one Toast order into the few fields the curbside database keeps.
+// Every order can be picked up curbside except a delivery order.
 // No guest names, items, prices or full phone numbers leave this function.
 
 import { cleanCar } from "../lib/text";
@@ -11,6 +12,10 @@ export type ToastOrder = {
   estimatedFulfillmentDate?: string | null;
   voided?: boolean | null;
   deleted?: boolean | null;
+  /** Present on a delivery order (the address it goes to). */
+  deliveryInfo?: unknown;
+  /** The order's dining option; what kind it is (delivery or not) comes from the restaurant's settings. */
+  diningOption?: { guid?: string | null } | null;
   curbsidePickupInfo?: {
     transportColor?: string | null;
     transportDescription?: string | null;
@@ -36,10 +41,15 @@ export type OrderRow = {
   status: "preparing" | "ready" | "voided";
 };
 
-/** Returns null for anything that is not a curbside order. */
-export function mapOrder(order: ToastOrder): OrderRow | null {
+/**
+ * Returns null for a delivery order, and for anything malformed. An order counts as delivery if it
+ * carries delivery details, or if its dining option is one the restaurant has set up as delivery
+ * (deliveryOptions: those dining options' ids, from Toast's settings for the restaurant).
+ */
+export function mapOrder(order: ToastOrder, deliveryOptions: ReadonlySet<string> = new Set()): OrderRow | null {
   if (!order || typeof order.guid !== "string" || !order.guid) return null;
-  if (!order.curbsidePickupInfo || typeof order.curbsidePickupInfo !== "object") return null;
+  if (order.deliveryInfo) return null;
+  if (typeof order.diningOption?.guid === "string" && deliveryOptions.has(order.diningOption.guid)) return null;
   const displayNumber = typeof order.displayNumber === "number" ? String(order.displayNumber) : order.displayNumber;
   if (typeof displayNumber !== "string" || !/^[A-Za-z0-9-]{1,12}$/.test(displayNumber.trim())) return null;
   if (!Number.isInteger(order.businessDate) || !order.businessDate) return null;
@@ -56,8 +66,10 @@ export function mapOrder(order: ToastOrder): OrderRow | null {
   const digits = checks
     .map((c) => (typeof c.customer?.phone === "string" ? c.customer.phone : "").replace(/\D/g, ""))
     .find((d) => d.length >= 4);
+  // The car is known only when the guest chose curbside while ordering; otherwise they type it on arrival.
+  const curbside = order.curbsidePickupInfo && typeof order.curbsidePickupInfo === "object" ? order.curbsidePickupInfo : {};
   const car = cleanCar(
-    [order.curbsidePickupInfo.transportColor, order.curbsidePickupInfo.transportDescription]
+    [curbside.transportColor, curbside.transportDescription]
       .filter((part): part is string => typeof part === "string")
       .join(" "),
   );

@@ -1,7 +1,7 @@
 # Curbside pickup check-in
 
 A public page where a guest says they've arrived, a tablet page that alerts staff, and a private
-worker that copies today's curbside orders from Toast. Toast keeps sending the curbside text; its
+worker that copies today's orders (every order except delivery) from Toast. Toast keeps sending the curbside text; its
 link opens this app.
 
 ## Parts

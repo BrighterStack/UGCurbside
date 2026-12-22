@@ -10,6 +10,7 @@ import { ToastClient, toastTime } from "../worker/toast";
 let server: Server;
 let host: string;
 let logins = 0;
+let configCalls = 0;
 let expireNextCall = false;
 let paging: "one-based" | "zero-based" | "one-based-rejects-zero" = "one-based";
 const seen: Array<{ restaurant: string | undefined; auth: string | undefined; query: URLSearchParams; raw: string }> = [];
@@ -41,6 +42,21 @@ before(async () => {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ "@class": ".SuccessfulResponse", token: { tokenType: "Bearer", expiresIn: 19168, accessToken: `token-${logins}` }, status: "SUCCESS" }));
       });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/config/v2/diningOptions") {
+      configCalls++;
+      if (req.headers["toast-restaurant-external-id"] === "no-permission") {
+        res.writeHead(403).end();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify([
+        { guid: "opt-dine-in", name: "Dine In", behavior: "DINE_IN" },
+        { guid: "opt-takeout", name: "Take Out", behavior: "TAKE_OUT", curbside: true },
+        { guid: "opt-delivery", name: "Delivery", behavior: "DELIVERY" },
+        { guid: "opt-doordash", name: "DoorDash - Delivery", behavior: "DELIVERY" },
+      ]));
       return;
     }
     if (req.method === "GET" && url.pathname === "/orders/v2/ordersBulk") {
@@ -78,7 +94,7 @@ test("logs in once, pages through a business date, and sends the restaurant head
   assert.deepEqual(seen.map((s) => s.query.get("page")), ["1", "2", "3", "0"]);
   assert.ok(seen.every((s) => s.restaurant === "rest-guid" && s.auth === "Bearer token-1" && s.query.get("pageSize") === "100"));
   assert.equal(seen[0].query.get("businessDate"), "20261221");
-  assert.equal(result.map(mapOrder).filter(Boolean).length, 115, "only curbside orders survive mapping");
+  assert.equal(result.map((o) => mapOrder(o)).filter(Boolean).length, 230, "takeout and curbside orders both survive mapping");
 });
 
 test("gets every order whether Toast numbers pages from 0 or from 1", async () => {
@@ -112,4 +128,13 @@ test("an expired token fails that call and the next call logs in again", async (
 
 test("a wrong secret fails loudly", async () => {
   await assert.rejects(new ToastClient(host, "id", "nope").ordersForBusinessDate("r", 20261221), /Toast login failed/);
+});
+
+test("delivery dining options are read from the restaurant's settings and kept for an hour", async () => {
+  const client = new ToastClient(host, "id", "secret");
+  assert.deepEqual([...(await client.deliveryOptions("rest-1"))].sort(), ["opt-delivery", "opt-doordash"]);
+  await client.deliveryOptions("rest-1");
+  assert.equal(configCalls, 1, "asked once, then remembered");
+  // Keys without the settings permission: no list, and the sync carries on.
+  assert.equal((await client.deliveryOptions("no-permission")).size, 0);
 });
