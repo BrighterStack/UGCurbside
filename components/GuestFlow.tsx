@@ -322,13 +322,17 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
       {step === "status" && status && (
         <section aria-live="polite">
           {status.state === "cancelled" && (
-            <p className="notice bad">This order was cancelled. Please call us at {callUs}.</p>
+            <>
+              <p className="notice bad">This order was cancelled. Please call us at {callUs}.</p>
+              <button type="button" className="button" onClick={startOver}>Check in another order</button>
+            </>
           )}
           {status.state === "on_its_way" && (
             <>
               <p className="big">On its way to your car.</p>
               <Progress state={status.state} />
               <p>Thanks for ordering with {brand?.name ?? "us"}. Enjoy!</p>
+              <button type="button" className="link" onClick={startOver}>Check in another order</button>
             </>
           )}
           {status.state !== "cancelled" && status.state !== "on_its_way" && (

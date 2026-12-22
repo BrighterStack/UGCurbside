@@ -5,7 +5,7 @@ import { canSeal, seal } from "@/lib/secret-box";
 import { currentAdmin, db, logError, sameOrigin, sha256, SLUG } from "@/lib/server";
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-const SECRET_SETTINGS = ["toast_client_id", "toast_client_secret", "turnstile_secret_key", "bunos_alert_key"];
+const SECRET_SETTINGS = ["toast_client_id", "toast_client_secret", "turnstile_secret_key", "bunos_alert_key", "bunos_data_key"];
 const PLAIN_SETTINGS = ["toast_api_host", "turnstile_site_key"];
 const fail = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status });
 const text = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
@@ -29,10 +29,12 @@ export async function POST(request: Request) {
     const call = async (sql: string, params: unknown[]) => (await db().query(`SELECT ${sql} AS r`, params)).rows[0].r;
 
     if (action === "overview") {
-      const [overview, health, alertUrl] = await Promise.all([
-        call("web_admin_overview()", []), call("web_admin_health()", []), call("web_admin_plain_setting('bunos_alert_url')", []),
+      const [overview, health, alertUrl, dataUrl] = await Promise.all([
+        call("web_admin_overview()", []), call("web_admin_health()", []),
+        call("web_admin_plain_setting('bunos_alert_url')", []), call("web_admin_plain_setting('bunos_data_url')", []),
       ]);
       if (overview.settings.bunos_alert_url) overview.settings.bunos_alert_url.value = alertUrl;
+      if (overview.settings.bunos_data_url) overview.settings.bunos_data_url.value = dataUrl;
       return NextResponse.json({ ok: true, overview: { ...overview, health }, canSaveKeys: canSeal() }, { headers: { "Cache-Control": "no-store" } });
     }
 
@@ -55,12 +57,12 @@ export async function POST(request: Request) {
       } else if (name === "toast_api_host") {
         if (!/^https:\/\/[a-z0-9.-]+\.toasttab\.com$/i.test(value)) return fail("The Toast address must look like https://ws-api.toasttab.com");
         await call("web_admin_set_setting($1, $2, $3)", [name, value, admin]);
-      } else if (name === "bunos_alert_url") {
+      } else if (name === "bunos_alert_url" || name === "bunos_data_url") {
         // Only an https address on the open internet: the worker must never be pointed at a private one.
         let host = "";
         try { const u = new URL(value); host = u.protocol === "https:" && !u.username && !u.port ? u.hostname : ""; } catch { /* not an address */ }
         if (!host || !host.includes(".") || /^[\d.]+$/.test(host) || host.includes(":") || /(^|\.)(internal|local|localhost)$/i.test(host)) {
-          return fail("The alerts address must be a public https address, like https://bunos.example.com/api/alerts");
+          return fail("The address must be a public https address, like https://bunos.example.com/api/alerts");
         }
         await call("web_admin_set_setting($1, $2, $3)", [name, value, admin]);
       } else if (PLAIN_SETTINGS.includes(name)) {
@@ -71,7 +73,7 @@ export async function POST(request: Request) {
 
     if (action === "clear_key") {
       const name = text(body?.name, 40);
-      if (![...SECRET_SETTINGS, ...PLAIN_SETTINGS, "status_token_hash", "bunos_alert_url"].includes(name)) return fail("Unknown setting.");
+      if (![...SECRET_SETTINGS, ...PLAIN_SETTINGS, "status_token_hash", "bunos_alert_url", "bunos_data_url"].includes(name)) return fail("Unknown setting.");
       await call("web_admin_set_setting($1, NULL, $2)", [name, admin]);
       return NextResponse.json({ ok: true });
     }

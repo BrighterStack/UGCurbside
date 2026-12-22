@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { open } from "../lib/secret-box";
 import { type Alert, type AlertTarget, AlertTracker, sendAlert } from "./alerts";
+import { sendHandoffs } from "./handoffs";
 import { ToastClient } from "./toast";
 import { writeOrders } from "./sync";
 
@@ -20,7 +21,7 @@ function env(name: string): string {
 
 type Location = { id: number; slug: string; name: string; toast_restaurant_guid: string; business_date: number };
 type SyncState = { businessDate: number; lastFullAt: number; lastSyncAt: number };
-type Settings = { toast: { host: string; clientId: string; clientSecret: string } | null; alerts: AlertTarget | null };
+type Settings = { toast: { host: string; clientId: string; clientSecret: string } | null; alerts: AlertTarget | null; data: AlertTarget | null };
 
 /**
  * What the settings page holds for the worker: the Toast keys and where alerts go. Secrets are
@@ -35,11 +36,14 @@ async function readSettings(db: Pool): Promise<Settings> {
   const clientSecret = sealed("toast_client_secret") ?? process.env.TOAST_CLIENT_SECRET;
   const url = saved.get("bunos_alert_url");
   const key = sealed("bunos_alert_key");
+  const dataUrl = saved.get("bunos_data_url");
+  const dataKey = sealed("bunos_data_key");
   return {
     toast: clientId && clientSecret
       ? { host: saved.get("toast_api_host") ?? process.env.TOAST_API_HOST ?? "https://ws-api.toasttab.com", clientId, clientSecret }
       : null,
     alerts: url && /^https:\/\//i.test(url) && key ? { url, key } : null,
+    data: dataUrl && /^https:\/\//i.test(dataUrl) && dataKey ? { url: dataUrl, key: dataKey } : null,
   };
 }
 
@@ -75,7 +79,7 @@ async function main() {
     const startedAt = Date.now();
     try {
       // Keys changed on the settings page are picked up on the next pass, with no restart.
-      let settings: Settings = { toast: null, alerts: null };
+      let settings: Settings = { toast: null, alerts: null, data: null };
       try {
         settings = await readSettings(db);
         const fingerprint = settings.toast ? `${settings.toast.host}|${settings.toast.clientId}|${settings.toast.clientSecret}` : "";
@@ -148,6 +152,12 @@ async function main() {
         await report(`toast:${location.slug}`, !problem, problem ?? "Orders pulled");
         const alert = tracker.observe(location.slug, location.name, !problem, problem ?? "");
         if (alert) await deliver(settings.alerts, alert);
+      }
+      // Handoff times go to BunOS as they happen; anything unsent waits (up to 7 days) and is retried.
+      if (settings.data) {
+        const result = await sendHandoffs(db, settings.data);
+        if (result.sent) console.log(`sent ${result.sent} handoff time(s) to BunOS`);
+        if (result.sent || result.problem) await report("bunos:data", !result.problem, result.problem ?? `Sent ${result.sent} handoff time(s)`);
       }
       if (Date.now() - lastCleanupAt > CLEANUP_EVERY_MS) {
         await db.query("SELECT nightly_cleanup()");

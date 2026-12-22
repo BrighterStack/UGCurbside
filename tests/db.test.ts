@@ -135,8 +135,24 @@ test("check-in, tablet and take-out", { skip }, async () => {
   assert.equal((await web.query("SELECT web_tablet_take_out('tok-bao', $1) AS ok", [id])).rows[0].ok, false);
   assert.equal((await web.query("SELECT web_tablet_ack('tok-bun', $1) AS ok", [id])).rows[0].ok, true);
   assert.equal((await board("tok-bun")).arrivals[0].acknowledged, true);
+  // The guest was here before the order was ready, so the handoff clock starts at "ready".
+  await owner.query("UPDATE arrivals SET checked_in_at = now() - interval '10 minutes' WHERE id = $1", [id]);
+  await owner.query("UPDATE orders SET ready_at = now() - interval '4 minutes' WHERE order_number = '2' AND location_id = 1");
   assert.equal((await web.query("SELECT web_tablet_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, true);
   assert.equal((await board("tok-bun")).arrivals.length, 0);
+  assert.equal((await web.query("SELECT web_tablet_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, true, "a second tap is harmless");
+
+  const pending = (await worker.query("SELECT * FROM worker_handoffs_pending()")).rows;
+  assert.equal(pending.length, 1, "one handoff, even after a second tap");
+  const h = pending[0];
+  assert.deepEqual([h.slug, h.order_number], ["bun", "2"]);
+  assert.ok(Math.abs(h.wait_seconds - 600) <= 2, `wait ${h.wait_seconds}`);
+  assert.ok(Math.abs(h.handoff_seconds - 240) <= 2, `handoff ${h.handoff_seconds}`);
+  assert.deepEqual(Object.keys(h).sort(), ["arrived_at", "business_date", "handoff_seconds", "id", "name", "order_number", "ready_at", "slug", "taken_out_at", "wait_seconds"]);
+  await assert.rejects(web.query("SELECT * FROM worker_handoffs_pending()"), /permission denied/);
+  await assert.rejects(worker.query("SELECT * FROM handoffs"), /permission denied/);
+  await worker.query("SELECT worker_handoff_sent($1)", [h.id]);
+  assert.equal((await worker.query("SELECT * FROM worker_handoffs_pending()")).rows.length, 0, "sent once");
 
   const status = (await web.query("SELECT * FROM web_order_status($1)", [order_token])).rows[0];
   assert.equal(status.status, "picked_up");

@@ -15,12 +15,21 @@ export type GuestStatus = {
 
 const LATE_AFTER_MS = 10 * 60_000;
 const STALE_AFTER_MS = 2 * 60_000;
+/** How long "On its way" stays on the guest's phone before the page goes back to the order form. */
+export const DONE_FOR_MS = 10 * 60_000;
 
 /** The guest's view of one order, or null if the session no longer applies. */
 export async function guestStatus(orderToken: string): Promise<GuestStatus | null> {
   const { rows } = await db().query("SELECT * FROM web_order_status($1)", [orderToken]);
   const row = rows[0];
   if (!row) return null;
+
+  // A finished order is not kept on the phone: a guest who opens the link again later, usually
+  // for their next order, gets the order form, not an old "On its way".
+  if (row.status !== "voided") {
+    if (row.taken_out_at && Date.now() - new Date(row.taken_out_at).getTime() > DONE_FOR_MS) return null;
+    if (!row.taken_out_at && row.status === "picked_up") return null;
+  }
 
   let state: GuestState;
   if (row.status === "voided") state = "cancelled";

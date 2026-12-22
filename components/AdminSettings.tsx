@@ -32,6 +32,11 @@ const ALERT_KEYS: typeof KEYS = [
   { name: "bunos_alert_key", label: "BunOS alerts key", hint: "The key BunOS makes for this purpose. Used only by the worker.", secret: true },
 ];
 
+const DATA_KEYS: typeof KEYS = [
+  { name: "bunos_data_url", label: "BunOS handoff address", hint: "The https address BunOS gives for incoming handoff times.", secret: false },
+  { name: "bunos_data_key", label: "BunOS handoff key", hint: "The key BunOS makes for this purpose. Used only by the worker.", secret: true },
+];
+
 const when = (at: string | null) => (at ? new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "never");
 const ago = (at: string | null, now: string) => {
   if (!at) return "never";
@@ -207,6 +212,17 @@ export default function AdminSettings({ admin }: { admin: string }) {
             <button className="btn ghost" disabled={busy} onClick={() => act({ action: "test_alert" }, "Test alert asked for. The worker sends it within 30 seconds; the result appears under Last alert.")}>Send a test alert</button>
           </div>
         </div>
+      </section>
+
+      <section>
+        <h2>Handoff times to BunOS</h2>
+        <p className="hint">
+          Each time staff tap &ldquo;Taking it out&rdquo;, the time from when the guest had arrived and the order was ready until that tap is recorded,
+          and the worker sends it to BunOS within 30 seconds. If BunOS cannot be reached, it is kept for up to 7 days and sent when it can be.
+          Until the address and key below are set, times are still recorded and shown on the Orders page, but nothing is sent.
+        </p>
+        {data.health["bunos:data"] && <Health title="Sending to BunOS" entry={data.health["bunos:data"]} now={data.now} waiting="" />}
+        {DATA_KEYS.map((k) => <KeyRow key={k.name} spec={k} setting={data.settings[k.name]} busy={busy} act={act} />)}
       </section>
 
       <section>

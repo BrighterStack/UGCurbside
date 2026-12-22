@@ -148,6 +148,27 @@ Supabase project (Authentication → URL Configuration).
 (`null` if never). BunOS's 5-minute job reads this and posts to WhatsApp; that job lives in BunOS,
 not here.
 
+## Handoff times
+
+A handoff is timed from when the guest had arrived **and** the order was ready (whichever came
+later) until staff tap "Taking it out". Each one is written to `handoffs` at that moment, shown on
+the orders page, and rolled into `daily_stats` (`median_handoff_seconds`) by the nightly job.
+If a BunOS handoff address and key are saved on the settings page, the worker POSTs each one within
+30 seconds, with `Authorization: Bearer <key>` and an `Idempotency-Key`:
+
+```json
+{ "source": "curbside", "type": "curbside_handoff", "id": "curbside-handoff-7",
+  "location_id": "bun", "location_name": "Bun Burger", "order_number": "42", "business_date": 20261222,
+  "arrived_at": "2026-12-22T18:00:00.000Z", "ready_at": "2026-12-22T18:06:00.000Z",
+  "taken_out_at": "2026-12-22T18:10:00.000Z", "wait_seconds": 600, "handoff_seconds": 240 }
+```
+
+`handoff_seconds` and `ready_at` are null when Toast never marked the order ready. Unsent rows are
+retried every pass and kept 7 days. BunOS needs an address that accepts this; it is not built here.
+
+A finished order clears from the guest's phone 10 minutes after it was taken out, so opening the
+link again shows the order form.
+
 ## LED panel
 
 `GET /api/panel` (or `/api/panel?at=bun` for one restaurant) with `Authorization: Bearer <panel token>`

@@ -7,7 +7,21 @@ type Order = {
   updatedAt: string; car: string | null; checkedInAt: string | null; seenAt: string | null; takenOutAt: string | null;
 };
 type Location = { slug: string; name: string; accent: string; syncing: boolean; toastLastSyncAt: string | null; tabletLastSeenAt: string | null; orders: Order[] };
-type Data = { now: string; locations: Location[]; days: { date: string; slug: string; arrivals: number; medianWaitSeconds: number | null }[] };
+type Data = {
+  now: string; handoffsUnsent: number; locations: Location[];
+  days: { date: string; slug: string; arrivals: number; medianWaitSeconds: number | null; handoffs: number | null; medianHandoffSeconds: number | null }[];
+};
+
+/**
+ * Handoff time: from when the guest had arrived AND the order was ready, to when staff confirmed
+ * taking it out. Null until both have happened; "so far" while the guest is still waiting.
+ */
+function handoff(o: Order, now: string): number | null {
+  if (!o.checkedInAt || !o.readyAt) return null;
+  const end = o.takenOutAt ?? now;
+  if (new Date(o.readyAt) > new Date(end)) return null;
+  return between(new Date(o.checkedInAt) > new Date(o.readyAt) ? o.checkedInAt : o.readyAt, end);
+}
 
 const time = (at: string | null) => (at ? new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "");
 const mins = (seconds: number) => (seconds < 90 ? `${Math.round(seconds)}s` : `${Math.round(seconds / 60)} min`);
@@ -64,6 +78,7 @@ export default function AdminOrders({ admin }: { admin: string }) {
         const waiting = l.orders.filter((o) => o.checkedInAt && !o.takenOutAt && o.status !== "voided");
         const done = l.orders.filter((o) => o.takenOutAt);
         const waits = done.map((o) => between(o.checkedInAt!, o.takenOutAt!)).sort((a, b) => a - b);
+        const handoffs = done.map((o) => handoff(o, data.now)).filter((s): s is number => s !== null).sort((a, b) => a - b);
         const syncAge = l.toastLastSyncAt ? between(l.toastLastSyncAt, data.now) : null;
         const tabletAge = l.tabletLastSeenAt ? between(l.tabletLastSeenAt, data.now) : null;
         return (
@@ -84,11 +99,12 @@ export default function AdminOrders({ admin }: { admin: string }) {
               <div><strong>{waiting.length}</strong>guests waiting now</div>
               <div><strong>{done.length}</strong>taken out</div>
               <div><strong>{waits.length ? mins(waits[Math.floor(waits.length / 2)]) : "–"}</strong>typical wait</div>
+              <div><strong>{handoffs.length ? mins(handoffs[Math.floor(handoffs.length / 2)]) : "–"}</strong>typical handoff (ready and here, until taken out)</div>
             </div>
             {l.orders.length === 0 ? <p className="meta">No curbside orders yet today.</p> : (
               <div className="scroll">
                 <table>
-                  <thead><tr><th>Order</th><th>Status</th><th>Due</th><th>Arrived</th><th>Car</th><th>Wait</th></tr></thead>
+                  <thead><tr><th>Order</th><th>Status</th><th>Due</th><th>Arrived</th><th>Car</th><th>Wait</th><th>Handoff</th></tr></thead>
                   <tbody>
                     {l.orders.map((o) => {
                       const s = stage(o);
@@ -101,6 +117,7 @@ export default function AdminOrders({ admin }: { admin: string }) {
                           <td>{time(o.checkedInAt)}</td>
                           <td>{o.car ?? ""}</td>
                           <td>{wait === null ? "" : `${mins(wait)}${o.takenOutAt ? "" : " so far"}`}</td>
+                          <td>{(() => { const h = o.status === "voided" ? null : handoff(o, data.now); return h === null ? "" : `${mins(h)}${o.takenOutAt ? "" : " so far"}`; })()}</td>
                         </tr>
                       );
                     })}
@@ -115,10 +132,13 @@ export default function AdminOrders({ admin }: { admin: string }) {
       {data && (
         <section>
           <h2>Last 14 days</h2>
-          <p className="hint">Orders are wiped every night; only these counts are kept.</p>
+          <p className="hint">
+            Orders are wiped every night; only these counts are kept. Wait is from arriving to taken out. Handoff is from when the guest was here and the order was ready, to taken out.
+            {data.handoffsUnsent > 0 && ` ${data.handoffsUnsent} handoff time(s) not yet sent to BunOS.`}
+          </p>
           {data.days.length === 0 ? <p className="meta">Nothing yet.</p> : (
             <table>
-              <thead><tr><th>Date</th><th>Restaurant</th><th>Guests checked in</th><th>Typical wait</th></tr></thead>
+              <thead><tr><th>Date</th><th>Restaurant</th><th>Guests checked in</th><th>Typical wait</th><th>Typical handoff</th></tr></thead>
               <tbody>
                 {data.days.map((d) => (
                   <tr key={`${d.date}-${d.slug}`}>
@@ -126,6 +146,7 @@ export default function AdminOrders({ admin }: { admin: string }) {
                     <td>{data.locations.find((l) => l.slug === d.slug)?.name ?? d.slug}</td>
                     <td>{d.arrivals}</td>
                     <td>{d.medianWaitSeconds === null ? "–" : mins(d.medianWaitSeconds)}</td>
+                    <td>{d.medianHandoffSeconds == null ? "–" : mins(d.medianHandoffSeconds)}</td>
                   </tr>
                 ))}
               </tbody>

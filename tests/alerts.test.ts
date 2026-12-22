@@ -3,6 +3,20 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { ALERT_AFTER_MS, AlertTracker, REMIND_EVERY_MS, sendAlert } from "../worker/alerts";
+import { handoffBody } from "../worker/handoffs";
+
+test("a handoff sent to BunOS carries the order number and times, and nothing personal", () => {
+  const body = handoffBody({
+    id: "7", slug: "bun", name: "Bun Burger", order_number: "42", business_date: 20261222,
+    arrived_at: new Date("2026-12-22T18:00:00Z"), ready_at: new Date("2026-12-22T18:06:00Z"), taken_out_at: new Date("2026-12-22T18:10:00Z"),
+    wait_seconds: 600, handoff_seconds: 240,
+  });
+  assert.deepEqual(body, {
+    source: "curbside", type: "curbside_handoff", id: "curbside-handoff-7", location_id: "bun", location_name: "Bun Burger",
+    order_number: "42", business_date: 20261222, arrived_at: "2026-12-22T18:00:00.000Z", ready_at: "2026-12-22T18:06:00.000Z",
+    taken_out_at: "2026-12-22T18:10:00.000Z", wait_seconds: 600, handoff_seconds: 240,
+  });
+});
 
 test("an alert goes out after 2 minutes of failed pulls, reminds every 30 minutes, and says when it is fixed", () => {
   const t = new AlertTracker();
