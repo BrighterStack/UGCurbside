@@ -2,22 +2,22 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { db, GUEST_COOKIE, logError, readGuest, sameOrigin } from "@/lib/server";
 import { guestStatus } from "@/lib/guest-status";
-import { cleanCar, cleanSpot } from "@/lib/text";
+import { cleanCar } from "@/lib/text";
 
 // "I'm here". Checking in again updates the same arrival.
 export async function POST(request: Request) {
   if (!sameOrigin(request)) return NextResponse.json({ ok: false, reason: "forbidden" }, { status: 403 });
   try {
     const body = await request.json().catch(() => null);
-    const spot = typeof body?.spot === "string" ? cleanSpot(body.spot) : "";
     const car = typeof body?.car === "string" ? cleanCar(body.car) : "";
     const orderToken = readGuest((await cookies()).get(GUEST_COOKIE)?.value);
     if (!orderToken || !(await guestStatus(orderToken))) {
       return NextResponse.json({ ok: false, reason: "session" }, { status: 401 });
     }
-    if (!spot || !car) return NextResponse.json({ ok: false, reason: "invalid" }, { status: 400 });
+    if (!car) return NextResponse.json({ ok: false, reason: "invalid" }, { status: 400 });
 
-    const { rows } = await db().query("SELECT web_check_in($1, $2, $3) AS ok", [orderToken, spot, car]);
+    // Spot numbers are no longer asked for; the column stays, empty.
+    const { rows } = await db().query("SELECT web_check_in($1, '', $2) AS ok", [orderToken, car]);
     const status = await guestStatus(orderToken);
     // rows[0].ok is false when the order was cancelled or already taken out; the status says which.
     return NextResponse.json({ ok: rows[0].ok === true, status });

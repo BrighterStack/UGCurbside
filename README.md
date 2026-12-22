@@ -51,8 +51,8 @@ link opens this app.
   must show your real address in `clientAddressSeen`, not `1.2.3.4`. If it shows `1.2.3.4`, put
   Cloudflare in front and set `CLIENT_IP_HEADER=cf-connecting-ip`.
   Guests behind one shared address (the restaurant's guest Wi-Fi) share one allowance.
-- Text from guests and from Toast is cleaned before it is stored: spots are letters, digits and
-  dashes; car descriptions lose control and direction characters and long digit runs.
+- Text from guests and from Toast is cleaned before it is stored: car descriptions lose control
+  and direction characters and long digit runs. Guests are not asked for a parking spot.
 - Tablet tokens are stored only as hashes. Pairing and revoking are recorded (`npm run admin -- tablet log`).
 - Cookies are HttpOnly, Secure and `__Host-` prefixed in production. Posts must be same-origin JSON.
 - Strict Content-Security-Policy with a per-request nonce (`proxy.ts`); the only outside origin is Turnstile.
@@ -134,7 +134,7 @@ path end to end. Until BunOS gives an alerts address and key, nobody is messaged
 on the settings page, the tablet turns red, and the status page goes stale.
 The worker cannot report its own death; that is what the status page below is for.
 
-The orders page lets an admin list today's orders and arrivals (number, status, spot, car, times).
+The orders page lets an admin list today's orders and arrivals (number, status, car, times).
 That is a deliberate exception to "the web role cannot list orders": it is reachable only through
 `web_admin_orders()`, which the app calls only for a signed-in admin.
 

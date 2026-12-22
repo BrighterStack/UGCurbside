@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type GuestState = "matched" | "preparing" | "late" | "ready" | "on_its_way" | "cancelled";
-type Status = { state: GuestState; slug: string; orderNumber: string; car: string | null; spot: string | null; stale: boolean };
+type Status = { state: GuestState; slug: string; orderNumber: string; car: string | null; stale: boolean };
 type Step = "loading" | "find" | "arrive" | "status";
 export type Brand = { slug: string; name: string; phone: string | null; accent: string; ink: string; logo: string | null };
 
@@ -78,7 +78,6 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
   const [orderNumber, setOrderNumber] = useState("");
   const [last4, setLast4] = useState("");
   const [car, setCar] = useState("");
-  const [spot, setSpot] = useState("");
   const [botToken, setBotToken] = useState<string | null>(null);
   const widgetEl = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
@@ -203,7 +202,7 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
 
   async function checkIn(event: React.FormEvent) {
     event.preventDefault();
-    const body = await post("/api/guest/check-in", { spot, car });
+    const body = await post("/api/guest/check-in", { car });
     if (!body) return;
     if (body.reason === "session") apply(null);
     else if (body.status) apply(body.status);
@@ -214,7 +213,6 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
     setOrderNumber("");
     setLast4("");
     setCar("");
-    setSpot("");
     setError(null);
     setChoosing(false);
     apply(null);
@@ -299,14 +297,10 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
 
       {step === "arrive" && status && (
         <form onSubmit={checkIn}>
-          <p className="lead">Found it. Tell us where you&apos;re parked and we&apos;ll bring it out.</p>
+          <p className="lead">Found it. Tell us what you&apos;re driving and we&apos;ll bring it out.</p>
           <label>
             Your car
             <input required maxLength={80} value={car} onChange={(e) => setCar(e.target.value)} placeholder="Color and make, like Blue Honda" />
-          </label>
-          <label>
-            Parking spot number
-            <input required inputMode="numeric" maxLength={12} value={spot} onChange={(e) => setSpot(e.target.value.replace(/[^A-Za-z0-9 -]/g, ""))} />
           </label>
           <button className="button" disabled={busy}>{busy ? "Sending…" : "I’m here"}</button>
           <button type="button" className="link" onClick={startOver}>Not your order?</button>
@@ -328,7 +322,7 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
           {status.state !== "cancelled" && status.state !== "on_its_way" && (
             <>
               <p className="big">We know you&apos;re here</p>
-              <p className="where"><span>Spot {status.spot}</span><span>{status.car}</span></p>
+              <p className="where"><span>{status.car}</span></p>
               <Progress state={status.state} />
               {status.state === "preparing" && (
                 <p>Your order is being prepared. We&apos;ll bring it out to your car as soon as it&apos;s ready. No need to come inside.</p>
@@ -341,8 +335,8 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
                 <p className="small">Updates are running slow right now. If you&apos;ve been waiting a while, call us at {callUs}.</p>
               )}
               {!down && <p className="live"><span aria-hidden="true" />This page updates on its own</p>}
-              <button type="button" className="link" onClick={() => { setCar(status.car ?? ""); setSpot(status.spot ?? ""); setStep("arrive"); }}>
-                Change spot or car
+              <button type="button" className="link" onClick={() => { setCar(status.car ?? ""); setStep("arrive"); }}>
+                Change car
               </button>
             </>
           )}

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 type Order = {
   number: string; status: "preparing" | "ready" | "picked_up" | "voided"; expectedAt: string | null; readyAt: string | null;
-  updatedAt: string; spot: string | null; car: string | null; checkedInAt: string | null; seenAt: string | null; takenOutAt: string | null;
+  updatedAt: string; car: string | null; checkedInAt: string | null; seenAt: string | null; takenOutAt: string | null;
 };
 type Location = { slug: string; name: string; accent: string; syncing: boolean; toastLastSyncAt: string | null; tabletLastSeenAt: string | null; orders: Order[] };
 type Data = { now: string; locations: Location[]; days: { date: string; slug: string; arrivals: number; medianWaitSeconds: number | null }[] };
@@ -88,7 +88,7 @@ export default function AdminOrders({ admin }: { admin: string }) {
             {l.orders.length === 0 ? <p className="meta">No curbside orders yet today.</p> : (
               <div className="scroll">
                 <table>
-                  <thead><tr><th>Order</th><th>Status</th><th>Due</th><th>Arrived</th><th>Spot</th><th>Car</th><th>Wait</th></tr></thead>
+                  <thead><tr><th>Order</th><th>Status</th><th>Due</th><th>Arrived</th><th>Car</th><th>Wait</th></tr></thead>
                   <tbody>
                     {l.orders.map((o) => {
                       const s = stage(o);
@@ -99,7 +99,6 @@ export default function AdminOrders({ admin }: { admin: string }) {
                           <td><span className={`pill ${s.tone}`}>{s.label}</span>{s.tone === "wait" && !o.seenAt && <span className="meta"> not yet tapped</span>}</td>
                           <td>{time(o.expectedAt)}</td>
                           <td>{time(o.checkedInAt)}</td>
-                          <td>{o.spot ?? ""}</td>
                           <td>{o.car ?? ""}</td>
                           <td>{wait === null ? "" : `${mins(wait)}${o.takenOutAt ? "" : " so far"}`}</td>
                         </tr>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { cleanCar, cleanSpot } from "../lib/text";
+import { cleanCar } from "../lib/text";
 
 let server: typeof import("../lib/server");
 before(async () => {
@@ -43,9 +43,7 @@ test("cross-site and non-JSON posts are refused", () => {
   assert.equal(server.sameOrigin(post({ origin: "http://pickup.test" })), false);
 });
 
-test("spot and car text are cleaned", () => {
-  assert.equal(cleanSpot(" 12<b> "), "12b");
-  assert.equal(cleanSpot("A-4"), "A-4");
+test("car text is cleaned", () => {
   assert.equal(cleanCar("  Blue\u202E   Honda\u0000 "), "Blue Honda");
   assert.equal(cleanCar("x".repeat(200)).length, 80);
 });

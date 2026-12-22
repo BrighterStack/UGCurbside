@@ -14,8 +14,3 @@ export function cleanCar(value: string): string {
     .trim()
     .slice(0, 80);
 }
-
-/** A parking spot: letters, digits, spaces and dashes. */
-export function cleanSpot(value: string): string {
-  return value.replace(/[^A-Za-z0-9 -]/g, "").replace(/\s+/g, " ").trim().slice(0, 12);
-}

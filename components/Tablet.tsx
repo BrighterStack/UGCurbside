@@ -6,7 +6,6 @@ type Arrival = {
   id: number;
   orderNumber: string;
   car: string;
-  spot: string;
   checkedInAt: string;
   acknowledged: boolean;
   ready: boolean;
@@ -251,8 +250,7 @@ export default function Tablet() {
                 <span className="number">#{a.orderNumber}</span>
                 {a.voided ? <span className="badge cancelled">Cancelled</span> : a.ready ? <span className="badge">Ready</span> : <span className="badge preparing">Not ready yet</span>}
               </div>
-              <p className="spot">Spot {a.spot}</p>
-              <p className="car">{a.car}</p>
+              <p className="spot">{a.car}</p>
               <p className="wait">{minutes === 0 ? "Just arrived" : `Waiting ${minutes} min`}</p>
               <button className="button" onClick={(e) => { e.stopPropagation(); act("take-out", a.id); }}>
                 {a.voided ? "Clear" : "Taking it out"}

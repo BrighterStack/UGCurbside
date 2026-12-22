@@ -7,9 +7,8 @@ export type GuestStatus = {
   /** The restaurant the order is at. */
   slug: string;
   orderNumber: string;
-  /** The car and spot the guest gave; before check-in, the car on the order. */
+  /** The car the guest gave; before check-in, the car on the order. */
   car: string | null;
-  spot: string | null;
   /** True when Toast has not synced for over 2 minutes, so the status may be behind. */
   stale: boolean;
 };
@@ -36,7 +35,6 @@ export async function guestStatus(orderToken: string): Promise<GuestStatus | nul
     slug: row.slug,
     orderNumber: row.order_number,
     car: row.car ?? row.order_car,
-    spot: row.spot,
     stale: !row.last_sync_at || Date.now() - new Date(row.last_sync_at).getTime() > STALE_AFTER_MS,
   };
 }
