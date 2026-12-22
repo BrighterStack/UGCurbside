@@ -362,3 +362,6 @@ a { color: inherit; }
 .admin .log { max-height: 260px; overflow: auto; margin: 0; padding: 0; list-style: none; font-size: 0.88rem; }
 .admin .log li { padding: 6px 0; border-top: 1px solid var(--line); }
 .admin .log time { color: var(--muted); margin-right: 8px; }
+.admin .btn.google { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 13px; text-decoration: none; }
+.admin .or { display: flex; align-items: center; gap: 12px; margin: 16px 0; font-size: 0.85rem; color: var(--muted); }
+.admin .or::before, .admin .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }

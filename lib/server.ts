@@ -61,6 +61,7 @@ export const GUEST_COOKIE_MAX_AGE = GUEST_TTL_MS / 1000;
 const COOKIE_PREFIX = process.env.NODE_ENV === "production" ? "__Host-" : "";
 export const GUEST_COOKIE = `${COOKIE_PREFIX}guest`;
 export const ADMIN_COOKIE = `${COOKIE_PREFIX}admin`;
+export const ADMIN_PKCE_COOKIE = `${COOKIE_PREFIX}admin_signin`;
 export const TABLET_COOKIE = `${COOKIE_PREFIX}tablet`;
 
 export function signGuest(orderToken: string): string {

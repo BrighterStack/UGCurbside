@@ -43,3 +43,34 @@ export async function bunosSignIn(config: BunosConfig, email: string, password: 
   const confirmed = body.user?.email?.trim().toLowerCase();
   return confirmed && confirmed === email && body.user?.email_confirmed_at ? confirmed : null;
 }
+
+/**
+ * "Sign in with Google" happens at BunOS, so it is the same account as everywhere else and this
+ * app never sees a Google password. BunOS sends the browser back with a one-time code that only
+ * the browser holding the matching verifier (a short-lived cookie) can redeem.
+ */
+export function bunosGoogleUrl(config: BunosConfig, redirectTo: string, challenge: string): string {
+  const params = new URLSearchParams({ provider: "google", redirect_to: redirectTo, code_challenge: challenge, code_challenge_method: "s256" });
+  return `${config.url}/auth/v1/authorize?${params}`;
+}
+
+/** Swaps the one-time code for the account's email; null unless BunOS has confirmed that address. */
+export async function bunosRedeemCode(config: BunosConfig, code: string, verifier: string): Promise<string | null> {
+  const res = await fetch(`${config.url}/auth/v1/token?grant_type=pkce`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: config.key },
+    body: JSON.stringify({ auth_code: code, code_verifier: verifier }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) return null;
+  const body = (await res.json()) as { user?: { email?: string; email_confirmed_at?: string | null } };
+  return normalizeEmail(body.user?.email) && body.user?.email_confirmed_at ? normalizeEmail(body.user.email) : null;
+}
+
+/** This app's own public address, worked out from the request; null if the host looks wrong. */
+export function publicOrigin(request: Request): string | null {
+  const host = (request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? "").split(",")[0].trim().toLowerCase();
+  if (!/^[a-z0-9.-]+(:\d{1,5})?$/.test(host)) return null;
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+  return `${local ? "http" : "https"}://${host}`;
+}

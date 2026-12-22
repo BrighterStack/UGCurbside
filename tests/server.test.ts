@@ -70,3 +70,14 @@ test("BunOS sign-in refuses a secret key and a non-https address", async () => {
   const serviceRole = `a.${Buffer.from(JSON.stringify({ role: "service_role" })).toString("base64url")}.c`;
   assert.equal(bunosConfig({ BUNOS_SUPABASE_URL: "https://x.supabase.co", BUNOS_SUPABASE_PUBLISHABLE_KEY: serviceRole }), null);
 });
+
+test("Google sign-in asks BunOS with a one-time challenge and only ever returns to this app", async () => {
+  const { bunosGoogleUrl, publicOrigin } = await import("../lib/bunos");
+  const url = new URL(bunosGoogleUrl({ url: "https://x.supabase.co", key: "k" }, "https://pu.example.test/api/admin/google/callback", "abc"));
+  assert.equal(url.origin + url.pathname, "https://x.supabase.co/auth/v1/authorize");
+  assert.deepEqual(Object.fromEntries(url.searchParams), { provider: "google", redirect_to: "https://pu.example.test/api/admin/google/callback", code_challenge: "abc", code_challenge_method: "s256" });
+  const from = (headers: Record<string, string>) => publicOrigin(new Request("http://internal/", { headers }));
+  assert.equal(from({ host: "internal:8080", "x-forwarded-host": "pu.example.test" }), "https://pu.example.test");
+  assert.equal(from({ host: "localhost:3111" }), "http://localhost:3111");
+  assert.equal(from({ host: "evil.test/@pu.example.test" }), null);
+});
