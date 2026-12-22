@@ -129,12 +129,24 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
   const waiting = step === "status" && status !== null && !DONE.includes(status.state);
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(async () => {
+    const update = async () => {
       const next = await refresh();
       if (next) setStatus(next);
       else if (next === null) apply(null);
-    }, POLL_MS);
-    return () => clearInterval(timer);
+    };
+    const timer = setInterval(update, POLL_MS);
+    // Phones pause a page that is in the background or behind a locked screen. Catch up the moment
+    // the guest looks at it again, or the connection comes back, instead of waiting for the next turn.
+    const onReturn = () => { if (document.visibilityState === "visible") update(); };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
+    window.addEventListener("online", onReturn);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+      window.removeEventListener("online", onReturn);
+    };
   }, [waiting, refresh, apply]);
 
   // Bot check, shown with the order form.

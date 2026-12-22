@@ -48,7 +48,7 @@ export default function AdminSettings({ admin }: { admin: string }) {
   const [canSaveKeys, setCanSaveKeys] = useState(true);
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [once, setOnce] = useState<{ kind: "code" | "token"; value: string; note: string } | null>(null);
+  const [once, setOnce] = useState<{ kind: "code" | "token" | "panel"; value: string; note: string } | null>(null);
 
   const send = useCallback(async (payload: Record<string, unknown>) => {
     const res = await fetch("/api/admin/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
@@ -165,6 +165,25 @@ export default function AdminSettings({ admin }: { admin: string }) {
             }}>Make a new token</button>
           </div>
           {once?.kind === "token" && <p className="once">{once.note}<code className="long">{once.value}</code></p>}
+        </div>
+        <div className="item">
+          <div className="row spread">
+            <div>
+              <h3>LED panel token <span className={`pill ${data.settings.panel_token_hash ? "on" : "off"}`}>{data.settings.panel_token_hash ? "Set" : "Not set"}</span></h3>
+              <p className="meta">
+                The LED panel sends this to read /api/panel: how many guests are waiting and how many of their orders are ready. Counts only, never order numbers or cars.
+                The address is closed until a token is made. Making a new one stops the old one working.
+              </p>
+            </div>
+            <div className="row">
+              <button className="btn ghost" disabled={busy} onClick={async () => {
+                const body = await act({ action: "new_panel_token" }, "New LED panel token made.");
+                if (body?.token) setOnce({ kind: "panel", value: body.token, note: "Put this in the LED panel now. It will not be shown again." });
+              }}>Make a new token</button>
+              {data.settings.panel_token_hash && <button className="btn ghost" disabled={busy} onClick={() => act({ action: "remove_panel_token" }, "LED panel token removed. The panel address is closed.")}>Remove</button>}
+            </div>
+          </div>
+          {once?.kind === "panel" && <p className="once">{once.note}<code className="long">{once.value}</code></p>}
         </div>
       </section>
 

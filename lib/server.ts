@@ -135,6 +135,12 @@ export const statusTokenHash = cached<string | null>(async () => {
  * The Cloudflare bot check is optional: it runs only when both of its keys are saved on the
  * settings page. Without them check-in relies on the rate limits and order-number locks alone.
  */
+/** sha256 of the LED panel's token, made on the settings page; null until one exists. */
+export const panelTokenHash = cached<string | null>(async () => {
+  const { rows } = await db().query("SELECT web_secret('panel_token_hash') AS v");
+  return rows[0].v ?? null;
+});
+
 export async function verifyTurnstile(token: unknown, request: Request): Promise<boolean> {
   const key = await turnstileSecret();
   if (!key || !(await publicConfig()).turnstileSiteKey) return true;

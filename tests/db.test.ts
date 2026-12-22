@@ -212,6 +212,28 @@ test("the admin orders page lists today's orders and arrivals, and nothing perso
   assert.ok(!JSON.stringify(page).includes("5550"), "no phone digits");
 });
 
+test("the LED panel gets counts only, and its token is kept as a hash", { skip }, async () => {
+  const panel = (await web.query("SELECT web_panel() AS p")).rows[0].p;
+  assert.deepEqual(panel.map((l: { slug: string }) => l.slug), ["bun", "bao"]);
+  for (const l of panel) {
+    assert.deepEqual(Object.keys(l).sort(), ["longestReadyWaitSeconds", "longestWaitSeconds", "name", "ready", "slug", "stale", "waiting"]);
+    assert.ok(l.ready <= l.waiting);
+  }
+  // Counted straight from the tables: waiting guests whose order is neither cancelled nor handed over.
+  const { rows } = await owner.query(`SELECT l.slug, count(a.id)::int AS n, count(a.id) FILTER (WHERE o.status = 'ready')::int AS r
+    FROM locations l LEFT JOIN orders o ON o.location_id = l.id AND o.status IN ('preparing', 'ready')
+    LEFT JOIN arrivals a ON a.order_id = o.id AND a.taken_out_at IS NULL GROUP BY l.slug`);
+  for (const row of rows) {
+    const l = panel.find((p: { slug: string }) => p.slug === row.slug);
+    assert.deepEqual([l.waiting, l.ready], [row.n, row.r], row.slug);
+  }
+  await assert.rejects(worker.query("SELECT web_panel()"), /permission denied/);
+  assert.equal((await web.query("SELECT web_admin_set_setting('panel_token_hash', 'abc123', 'a@test') AS ok")).rows[0].ok, true);
+  assert.equal((await web.query("SELECT web_secret('panel_token_hash') AS v")).rows[0].v, "abc123");
+  assert.equal((await web.query("SELECT web_admin_overview() AS o")).rows[0].o.settings.panel_token_hash.value, null, "the settings page never gets it back");
+  await web.query("SELECT web_admin_set_setting('panel_token_hash', NULL, 'a@test')");
+});
+
 test("nobody can walk through the day's order numbers", { skip }, async () => {
   await owner.query("INSERT INTO attempts (ip_hash, order_number, success) SELECT 'ip-walker', g::text, true FROM generate_series(1, 30) g");
   assert.equal((await match(null, "43", null, "ip-walker")).result, "rate_limited");

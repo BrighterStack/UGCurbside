@@ -83,6 +83,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, token });
     }
 
+    // A new LED panel token: shown once, only its hash is kept, and the old one stops working.
+    if (action === "new_panel_token") {
+      const token = randomBytes(32).toString("base64url");
+      await call("web_admin_set_setting('panel_token_hash', $1, $2)", [sha256(token), admin]);
+      return NextResponse.json({ ok: true, token });
+    }
+    if (action === "remove_panel_token") {
+      await call("web_admin_set_setting('panel_token_hash', NULL, $1)", [admin]);
+      return NextResponse.json({ ok: true });
+    }
+
     // The worker sends the test on its next pass (within 30 seconds) and records how it went.
     if (action === "test_alert") {
       await call("web_admin_set_setting('alert_test_requested', 'yes', $1)", [admin]);

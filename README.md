@@ -148,6 +148,22 @@ Supabase project (Authentication → URL Configuration).
 (`null` if never). BunOS's 5-minute job reads this and posts to WhatsApp; that job lives in BunOS,
 not here.
 
+## LED panel
+
+`GET /api/panel` (or `/api/panel?at=bun` for one restaurant) with `Authorization: Bearer <panel token>`
+tells a sign how many guests are waiting. The token is made on the settings page, shown once, and
+only its hash is stored; the address answers 503 until one exists and 401 for a wrong one.
+
+```json
+{ "ok": true, "waiting": 2, "ready": 1,
+  "locations": [{ "slug": "bun", "name": "Bun Burger", "waiting": 2, "ready": 1,
+                  "longestWaitSeconds": 410, "longestReadyWaitSeconds": 95, "stale": false }] }
+```
+
+`waiting` is guests checked in and not yet handed their order; `ready` is how many of those have a
+ready order; `stale` means Toast has not been pulled for 2 minutes, so `ready` may be behind.
+Counts only: no order numbers, cars or phone details. Ask every 5 to 10 seconds.
+
 ## Not yet checked against live Toast
 
 There were no Toast API keys when this was written. `worker/toast.ts` and `worker/map.ts` follow
