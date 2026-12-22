@@ -131,9 +131,13 @@ export const statusTokenHash = cached<string | null>(async () => {
   return rows[0].v ?? (process.env.STATUS_TOKEN ? sha256(process.env.STATUS_TOKEN) : null);
 });
 
+/**
+ * The Cloudflare bot check is optional: it runs only when both of its keys are saved on the
+ * settings page. Without them check-in relies on the rate limits and order-number locks alone.
+ */
 export async function verifyTurnstile(token: unknown, request: Request): Promise<boolean> {
   const key = await turnstileSecret();
-  if (!key) return process.env.NODE_ENV !== "production";
+  if (!key || !(await publicConfig()).turnstileSiteKey) return true;
   if (typeof token !== "string" || !token) return false;
   try {
     const body = new URLSearchParams({ secret: key, response: token });

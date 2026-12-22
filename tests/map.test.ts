@@ -23,14 +23,19 @@ test("keeps only the curbside fields", () => {
   });
 });
 
-test("every order can be picked up curbside, except delivery", () => {
+test("every order can be picked up curbside, except delivery and dine-in", () => {
   const takeout = mapOrder({ ...base, curbsidePickupInfo: null, diningOption: { guid: "opt-takeout" } });
   assert.equal(takeout?.orderNumber, "42");
   assert.equal(takeout?.car, null, "no car on the order: the guest types it on arrival");
-  assert.equal(mapOrder({ ...base, deliveryInfo: { address1: "1 Main St" } }), null, "an order with delivery details");
-  const delivery = new Set(["opt-delivery"]);
-  assert.equal(mapOrder({ ...base, diningOption: { guid: "opt-delivery" } }, delivery), null, "a delivery dining option");
-  assert.ok(mapOrder({ ...base, diningOption: { guid: "opt-takeout" } }, delivery));
+  const address = { address1: "1 Main St" };
+  assert.ok(mapOrder({ ...base, deliveryInfo: { ...address, deliveryState: null } }), "online pickup orders carry an address too");
+  assert.equal(mapOrder({ ...base, deliveryInfo: { ...address, deliveryState: "PENDING" } }), null, "a delivery in progress");
+  assert.equal(mapOrder({ ...base, deliveryInfo: { ...address, deliveryState: "DELIVERED" } }), null);
+  assert.equal(mapOrder({ ...base, curbsidePickupInfo: null, table: { guid: "t1" } }), null, "an order on a table");
+  const leftOut = new Set(["opt-delivery", "opt-dine-in"]);
+  assert.equal(mapOrder({ ...base, diningOption: { guid: "opt-delivery" } }, leftOut), null, "a delivery dining option");
+  assert.equal(mapOrder({ ...base, diningOption: { guid: "opt-dine-in" } }, leftOut), null, "a dine-in dining option");
+  assert.ok(mapOrder({ ...base, diningOption: { guid: "opt-takeout" } }, leftOut));
 });
 
 test("ready once every item is bumped, ignoring voided items", () => {

@@ -130,11 +130,13 @@ test("a wrong secret fails loudly", async () => {
   await assert.rejects(new ToastClient(host, "id", "nope").ordersForBusinessDate("r", 20261221), /Toast login failed/);
 });
 
-test("delivery dining options are read from the restaurant's settings and kept for an hour", async () => {
+test("delivery and dine-in dining options are read from the restaurant's settings and kept for an hour", async () => {
   const client = new ToastClient(host, "id", "secret");
-  assert.deepEqual([...(await client.deliveryOptions("rest-1"))].sort(), ["opt-delivery", "opt-doordash"]);
-  await client.deliveryOptions("rest-1");
+  assert.deepEqual([...(await client.leftOutOptions("rest-1"))].sort(), ["opt-delivery", "opt-dine-in", "opt-doordash"]);
+  await client.leftOutOptions("rest-1");
   assert.equal(configCalls, 1, "asked once, then remembered");
-  // Keys without the settings permission: no list, and the sync carries on.
-  assert.equal((await client.deliveryOptions("no-permission")).size, 0);
+  assert.equal(client.optionsProblem, null);
+  // Keys without the settings permission: no list, the sync carries on, and the reason is kept to show.
+  assert.equal((await client.leftOutOptions("no-permission")).size, 0);
+  assert.match(client.optionsProblem!, /config:read/);
 });

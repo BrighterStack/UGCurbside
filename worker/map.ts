@@ -1,5 +1,5 @@
 // Turns one Toast order into the few fields the curbside database keeps.
-// Every order can be picked up curbside except a delivery order.
+// Every order can be picked up curbside except delivery and dine-in orders.
 // No guest names, items, prices or full phone numbers leave this function.
 
 import { cleanCar } from "../lib/text";
@@ -12,8 +12,13 @@ export type ToastOrder = {
   estimatedFulfillmentDate?: string | null;
   voided?: boolean | null;
   deleted?: boolean | null;
-  /** Present on a delivery order (the address it goes to). */
-  deliveryInfo?: unknown;
+  /**
+   * The customer's address. Toast fills this in on online pickup orders too; only a real delivery
+   * has a deliveryState (PENDING, IN_PROGRESS, DELIVERED...).
+   */
+  deliveryInfo?: { deliveryState?: string | null; [other: string]: unknown } | null;
+  /** Set when the order is on a table: dine-in. */
+  table?: unknown;
   /** The order's dining option; what kind it is (delivery or not) comes from the restaurant's settings. */
   diningOption?: { guid?: string | null } | null;
   curbsidePickupInfo?: {
@@ -42,14 +47,18 @@ export type OrderRow = {
 };
 
 /**
- * Returns null for a delivery order, and for anything malformed. An order counts as delivery if it
- * carries delivery details, or if its dining option is one the restaurant has set up as delivery
- * (deliveryOptions: those dining options' ids, from Toast's settings for the restaurant).
+ * Returns null for delivery and dine-in orders, and for anything malformed.
+ *  - Delivery: the order has a delivery state. (An address alone is not enough: online pickup
+ *    orders carry one too.)
+ *  - Dine-in: the order is on a table.
+ *  - Either: its dining option is one the restaurant has set up as delivery or dine-in
+ *    (leftOut: those dining options' ids, from Toast's settings for the restaurant).
  */
-export function mapOrder(order: ToastOrder, deliveryOptions: ReadonlySet<string> = new Set()): OrderRow | null {
+export function mapOrder(order: ToastOrder, leftOut: ReadonlySet<string> = new Set()): OrderRow | null {
   if (!order || typeof order.guid !== "string" || !order.guid) return null;
-  if (order.deliveryInfo) return null;
-  if (typeof order.diningOption?.guid === "string" && deliveryOptions.has(order.diningOption.guid)) return null;
+  if (order.deliveryInfo && typeof order.deliveryInfo === "object" && order.deliveryInfo.deliveryState) return null;
+  if (order.table) return null;
+  if (typeof order.diningOption?.guid === "string" && leftOut.has(order.diningOption.guid)) return null;
   const displayNumber = typeof order.displayNumber === "number" ? String(order.displayNumber) : order.displayNumber;
   if (typeof displayNumber !== "string" || !/^[A-Za-z0-9-]{1,12}$/.test(displayNumber.trim())) return null;
   if (!Number.isInteger(order.businessDate) || !order.businessDate) return null;

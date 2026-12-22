@@ -1,7 +1,7 @@
 # Curbside pickup check-in
 
 A public page where a guest says they've arrived, a tablet page that alerts staff, and a private
-worker that copies today's orders (every order except delivery) from Toast. Toast keeps sending the curbside text; its
+worker that copies today's orders (every order except delivery and dine-in) from Toast. Toast keeps sending the curbside text; its
 link opens this app.
 
 ## Parts
@@ -69,8 +69,8 @@ DATABASE_URL=postgres://... WEB_DB_PASSWORD=... WORKER_DB_PASSWORD=... npm run m
 npm run dev
 ```
 
-Without `TURNSTILE_SECRET_KEY` the bot check is skipped in development. In production, check-in is
-refused until it is set.
+The Cloudflare Turnstile bot check is optional: it runs only when both Turnstile keys are saved.
+Without them, check-in is protected by the rate limits and order-number locks alone.
 
 ```bash
 npm run typecheck

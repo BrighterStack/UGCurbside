@@ -23,8 +23,8 @@ const KEYS: { name: string; label: string; hint: string; secret: boolean }[] = [
   { name: "toast_client_id", label: "Toast client ID", hint: "From Toast's API access page. Used only by the sync worker.", secret: true },
   { name: "toast_client_secret", label: "Toast client secret", hint: "Used only by the sync worker. This page can save it but never read it back.", secret: true },
   { name: "toast_api_host", label: "Toast address", hint: "Leave empty for https://ws-api.toasttab.com", secret: false },
-  { name: "turnstile_site_key", label: "Turnstile site key", hint: "Cloudflare's public key for the bot check on the guest page.", secret: false },
-  { name: "turnstile_secret_key", label: "Turnstile secret key", hint: "Until this is set, guest check-in is refused.", secret: true },
+  { name: "turnstile_site_key", label: "Turnstile site key", hint: "Optional. Cloudflare's public key for a bot check on the guest page. The check runs only when both Turnstile keys are set.", secret: false },
+  { name: "turnstile_secret_key", label: "Turnstile secret key", hint: "Optional. With both keys set, guests must pass Cloudflare's bot check before an order is looked up.", secret: true },
 ];
 
 const ALERT_KEYS: typeof KEYS = [
@@ -124,12 +124,6 @@ export default function AdminSettings({ admin }: { admin: string }) {
 
       {flash && <p className={`notice flash ${flash.ok ? "good" : "bad"}`} role="status">{flash.text}</p>}
 
-      {!(data.settings.turnstile_site_key && data.settings.turnstile_secret_key) && (
-        <p className="notice bad" role="alert">
-          Guests cannot check in yet: the Turnstile site key and secret key are not both set (API keys, below).
-        </p>
-      )}
-
       <section>
         <h2>Guest check-in</h2>
         <p className="hint">
@@ -157,6 +151,7 @@ export default function AdminSettings({ admin }: { admin: string }) {
         </p>
         {!canSaveKeys && <p className="notice bad">Keys cannot be saved yet: the SETTINGS_KEY variable is missing on the web service.</p>}
         <Health title="Toast connection" entry={data.health.toast} now={data.now} waiting="The sync worker has not reported yet." />
+        {data.health["toast:options"] && <Health title="Order types (delivery and dine-in)" entry={data.health["toast:options"]} now={data.now} waiting="" />}
         {KEYS.map((k) => <KeyRow key={k.name} spec={k} setting={data.settings[k.name]} busy={busy} act={act} />)}
         <div className="item">
           <div className="row spread">
