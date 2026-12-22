@@ -67,7 +67,7 @@ export default function AdminOrders({ admin }: { admin: string }) {
       <header>
         <div>
           <h1>Curbside orders</h1>
-          <p className="who">Signed in as {admin} · today&apos;s orders, updated every 10 seconds</p>
+          <p className="who">Signed in as {admin} · today&apos;s pickups, updated every 10 seconds</p>
         </div>
         <nav className="row"><a className="btn ghost" href="/admin">Settings</a></nav>
       </header>
@@ -75,6 +75,9 @@ export default function AdminOrders({ admin }: { admin: string }) {
       {!data && !failed && <div className="guest"><div className="skeleton" aria-label="Loading" /></div>}
 
       {data?.locations.map((l) => {
+        // Only guests who asked for a pickup by checking in. Every other order Toast holds today is
+        // just something a guest could check in for, and is counted, not listed.
+        const arrived = l.orders.filter((o) => o.checkedInAt);
         const waiting = l.orders.filter((o) => o.checkedInAt && !o.takenOutAt && o.status !== "voided");
         const done = l.orders.filter((o) => o.takenOutAt);
         const waits = done.map((o) => between(o.checkedInAt!, o.takenOutAt!)).sort((a, b) => a - b);
@@ -95,18 +98,19 @@ export default function AdminOrders({ admin }: { admin: string }) {
               </div>
             </div>
             <div className="stats">
-              <div><strong>{l.orders.filter((o) => o.status !== "voided").length}</strong>curbside orders today</div>
+              <div><strong>{arrived.length}</strong>guests checked in today</div>
               <div><strong>{waiting.length}</strong>guests waiting now</div>
               <div><strong>{done.length}</strong>taken out</div>
               <div><strong>{waits.length ? mins(waits[Math.floor(waits.length / 2)]) : "–"}</strong>typical wait</div>
               <div><strong>{handoffs.length ? mins(handoffs[Math.floor(handoffs.length / 2)]) : "–"}</strong>typical handoff (ready and here, until taken out)</div>
             </div>
-            {l.orders.length === 0 ? <p className="meta">No curbside orders yet today.</p> : (
+            <p className="meta">{l.orders.filter((o) => !o.checkedInAt && (o.status === "preparing" || o.status === "ready")).length} open orders from Toast that a guest could still check in for (not listed).</p>
+            {arrived.length === 0 ? <p className="meta">No guest has checked in yet today.</p> : (
               <div className="scroll">
                 <table>
                   <thead><tr><th>Order</th><th>Status</th><th>Due</th><th>Arrived</th><th>Car</th><th>Wait</th><th>Handoff</th></tr></thead>
                   <tbody>
-                    {l.orders.map((o) => {
+                    {arrived.map((o) => {
                       const s = stage(o);
                       const wait = o.checkedInAt ? between(o.checkedInAt, o.takenOutAt ?? data.now) : null;
                       return (
