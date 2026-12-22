@@ -38,7 +38,7 @@ async function toastKeys(db: Pool): Promise<ToastKeys | null> {
 async function main() {
   const db = new Pool({ connectionString: env("WORKER_DATABASE_URL"), max: 3 });
   let toast: ToastClient | null = null;
-  let keysInUse = "";
+  let keysInUse: string | null = null; // null until the first look, so the first pass always says where it stands
   let said = "";
   const say = (message: string) => { if (message !== said) console.log((said = message)); };
   const state = new Map<number, SyncState>();
