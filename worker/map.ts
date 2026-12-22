@@ -1,0 +1,74 @@
+// Turns one Toast order into the few fields the curbside database keeps.
+// No guest names, items, prices or full phone numbers leave this function.
+
+import { cleanCar } from "../lib/text";
+
+export type ToastOrder = {
+  guid: string;
+  displayNumber?: string | number | null;
+  businessDate?: number | null;
+  promisedDate?: string | null;
+  estimatedFulfillmentDate?: string | null;
+  voided?: boolean | null;
+  deleted?: boolean | null;
+  curbsidePickupInfo?: {
+    transportColor?: string | null;
+    transportDescription?: string | null;
+  } | null;
+  checks?: Array<{
+    voided?: boolean | null;
+    deleted?: boolean | null;
+    customer?: { phone?: string | null } | null;
+    selections?: Array<{
+      voided?: boolean | null;
+      fulfillmentStatus?: string | null;
+    }> | null;
+  }> | null;
+};
+
+export type OrderRow = {
+  toastOrderGuid: string;
+  orderNumber: string;
+  businessDate: number;
+  phoneLast4: string | null;
+  car: string | null;
+  expectedPickupAt: string | null;
+  status: "preparing" | "ready" | "voided";
+};
+
+/** Returns null for anything that is not a curbside order. */
+export function mapOrder(order: ToastOrder): OrderRow | null {
+  if (!order || typeof order.guid !== "string" || !order.guid) return null;
+  if (!order.curbsidePickupInfo || typeof order.curbsidePickupInfo !== "object") return null;
+  const displayNumber = typeof order.displayNumber === "number" ? String(order.displayNumber) : order.displayNumber;
+  if (typeof displayNumber !== "string" || !/^[A-Za-z0-9-]{1,12}$/.test(displayNumber.trim())) return null;
+  if (!Number.isInteger(order.businessDate) || !order.businessDate) return null;
+  const promised = [order.promisedDate, order.estimatedFulfillmentDate]
+    .find((d) => typeof d === "string" && !Number.isNaN(Date.parse(d.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"))));
+
+  const checks = (Array.isArray(order.checks) ? order.checks : []).filter((c) => c && !c.voided && !c.deleted);
+  const selections = checks.flatMap((c) => (Array.isArray(c.selections) ? c.selections : [])).filter((s) => s && !s.voided);
+
+  let status: OrderRow["status"] = "preparing";
+  if (order.voided || order.deleted || checks.length === 0) status = "voided";
+  else if (selections.length > 0 && selections.every((s) => s.fulfillmentStatus === "READY")) status = "ready";
+
+  const digits = checks
+    .map((c) => (typeof c.customer?.phone === "string" ? c.customer.phone : "").replace(/\D/g, ""))
+    .find((d) => d.length >= 4);
+  const car = cleanCar(
+    [order.curbsidePickupInfo.transportColor, order.curbsidePickupInfo.transportDescription]
+      .filter((part): part is string => typeof part === "string")
+      .join(" "),
+  );
+
+  return {
+    toastOrderGuid: order.guid,
+    orderNumber: displayNumber.trim(),
+    businessDate: order.businessDate as number,
+    phoneLast4: digits ? digits.slice(-4) : null,
+    car: car || null,
+    expectedPickupAt: promised ? new Date(Date.parse(promised.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"))).toISOString() : null,
+    status,
+  };
+}

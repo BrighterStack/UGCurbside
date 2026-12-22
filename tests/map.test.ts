@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mapOrder, type ToastOrder } from "../worker/map";
+
+const base: ToastOrder = {
+  guid: "g1",
+  displayNumber: "42",
+  businessDate: 20261221,
+  promisedDate: "2026-12-21T18:30:00.000+0000",
+  curbsidePickupInfo: { transportColor: "Blue", transportDescription: "Honda Civic" },
+  checks: [{ customer: { phone: "(555) 123-4567" }, selections: [{ fulfillmentStatus: "SENT" }, { fulfillmentStatus: "READY" }] }],
+};
+
+test("keeps only the curbside fields", () => {
+  assert.deepEqual(mapOrder(base), {
+    toastOrderGuid: "g1",
+    orderNumber: "42",
+    businessDate: 20261221,
+    phoneLast4: "4567",
+    car: "Blue Honda Civic",
+    expectedPickupAt: "2026-12-21T18:30:00.000Z",
+    status: "preparing",
+  });
+});
+
+test("skips orders that are not curbside", () => {
+  assert.equal(mapOrder({ ...base, curbsidePickupInfo: null }), null);
+});
+
+test("ready once every item is bumped, ignoring voided items", () => {
+  const order = { ...base, checks: [{ selections: [{ fulfillmentStatus: "READY" }, { fulfillmentStatus: "NEW", voided: true }] }] };
+  assert.equal(mapOrder(order)?.status, "ready");
+  assert.equal(mapOrder(order)?.phoneLast4, null);
+});
+
+test("voided orders and orders with every check voided are voided", () => {
+  assert.equal(mapOrder({ ...base, voided: true })?.status, "voided");
+  assert.equal(mapOrder({ ...base, checks: [{ voided: true }] })?.status, "voided");
+});
+
+test("malformed orders are skipped, not thrown", () => {
+  for (const bad of [null, {}, { ...base, guid: 7 }, { ...base, displayNumber: { x: 1 } }, { ...base, businessDate: "today" }, { ...base, displayNumber: "<script>" }]) {
+    assert.equal(mapOrder(bad as unknown as ToastOrder), null);
+  }
+  assert.equal(mapOrder({ ...base, promisedDate: "not a date", estimatedFulfillmentDate: null })?.expectedPickupAt, null);
+  assert.equal(mapOrder({ ...base, displayNumber: 42 })?.orderNumber, "42");
+});
+
+test("car text is cleaned: no phone numbers, control or direction characters", () => {
+  const order = { ...base, curbsidePickupInfo: { transportColor: "Red\u202E", transportDescription: "Jeep call 5551234567 e\u0301\u0301\u0301" } };
+  assert.equal(mapOrder(order)?.car, "Red Jeep call \u00e9");
+});
