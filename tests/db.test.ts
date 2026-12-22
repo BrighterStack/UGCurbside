@@ -23,7 +23,7 @@ const toastOrder = (n: number, extra: Partial<ToastOrder> = {}): ToastOrder => (
   checks: [{ customer: { phone: `555000${1000 + n}` }, selections: [{ fulfillmentStatus: "SENT" }] }],
   ...extra,
 });
-const match = async (slug: string, order: string, last4: string, ip = "ip-a") =>
+const match = async (slug: string | null, order: string, last4: string | null, ip = "ip-a") =>
   (await web.query("SELECT * FROM web_match_order($1, $2, $3, $4)", [slug, order, last4, ip])).rows[0];
 const board = async (token: string) => (await web.query("SELECT web_tablet_board($1) AS b", [token])).rows[0].b;
 
@@ -36,6 +36,8 @@ before(async () => {
   worker = new Pool({ connectionString: url, options: "-c role=pickup_worker" });
   today = (await owner.query("SELECT current_business_date(1::smallint) AS d")).rows[0].d;
   await owner.query("UPDATE locations SET phone = '(555) 000-0000'");
+  // The older tests below were written for the phone check, so they run with it on.
+  await owner.query("UPDATE settings SET value = 'true' WHERE name = 'require_phone_last4'");
   await owner.query(`INSERT INTO devices (location_id, name, token_hash) VALUES (1, 'bun tablet', 'tok-bun'), (2, 'bao tablet', 'tok-bao')`);
   await writeOrders(worker, 1, today, [
     toastOrder(1), toastOrder(2), toastOrder(3),
@@ -52,7 +54,9 @@ after(async () => {
 
 test("the web role cannot read tables or list orders", { skip }, async () => {
   for (const sql of ["SELECT * FROM orders", "SELECT * FROM arrivals", "SELECT * FROM devices", "SELECT * FROM attempts",
-                     "SELECT toast_restaurant_guid FROM locations", "DELETE FROM locations", "SELECT nightly_cleanup()", "SELECT * FROM device_events", "SELECT * FROM pair_attempts"]) {
+                     "SELECT toast_restaurant_guid FROM locations", "DELETE FROM locations", "SELECT nightly_cleanup()", "SELECT * FROM device_events", "SELECT * FROM pair_attempts",
+                     "SELECT * FROM settings", "SELECT * FROM admins", "SELECT * FROM admin_events", "SELECT * FROM location_logos",
+                     "SELECT * FROM worker_toast_settings()"]) {
     await assert.rejects(web.query(sql), /permission denied/, sql);
   }
   assert.equal((await web.query("SELECT slug FROM locations ORDER BY id")).rows.length, 2);
@@ -172,6 +176,92 @@ test("the status page shows last seen and last sync, and nothing about orders", 
   assert.equal(status[1].toastLastSyncAt, null);
 });
 
+test("with the phone check off, the order number alone matches, on one link for every restaurant", { skip }, async () => {
+  await owner.query("UPDATE settings SET value = 'false' WHERE name = 'require_phone_last4'");
+  assert.deepEqual((await web.query("SELECT web_public_config() AS c")).rows[0].c, { requireLast4: false, turnstileSiteKey: null });
+  await writeOrders(worker, 1, today, [toastOrder(40), toastOrder(41), toastOrder(42, { voided: true })]);
+  await writeOrders(worker, 2, today, [toastOrder(41, { guid: "bao-41" }), toastOrder(43, { guid: "bao-43" })]);
+
+  const found = await match(null, "40", null, "ip-one");
+  assert.equal(found.result, "ok");
+  assert.equal((await web.query("SELECT slug FROM web_order_status($1)", [found.order_token])).rows[0].slug, "bun");
+  assert.equal((await web.query("SELECT slug FROM web_order_status($1)", [(await match(null, "43", null, "ip-one")).order_token])).rows[0].slug, "bao");
+
+  assert.equal((await match(null, "41", null, "ip-one")).result, "choose", "the same number waiting at two restaurants");
+  assert.equal((await match("bao", "41", null, "ip-one")).result, "ok");
+  assert.equal((await match(null, "42", null, "ip-one")).result, "not_found", "a cancelled order cannot be found");
+  assert.equal((await match(null, "2", null, "ip-two")).result, "not_found", "an order already picked up cannot be found");
+
+  // Picked up in the restaurant's own records only (taken out), whatever Toast says.
+  await web.query("SELECT web_check_in($1, '3', 'Blue Kia')", [found.order_token]);
+  const id = (await board("tok-bun")).arrivals.find((a: { orderNumber: string }) => a.orderNumber === "40").id;
+  await web.query("SELECT web_tablet_take_out('tok-bun', $1)", [id]);
+  assert.equal((await match(null, "40", null, "ip-two")).result, "not_found");
+});
+
+test("nobody can walk through the day's order numbers", { skip }, async () => {
+  await owner.query("INSERT INTO attempts (ip_hash, order_number, success) SELECT 'ip-walker', g::text, true FROM generate_series(1, 30) g");
+  assert.equal((await match(null, "43", null, "ip-walker")).result, "rate_limited");
+});
+
+test("settings: the web role can save the Toast keys but never read them; only the worker can", { skip }, async () => {
+  const set = async (name: string, value: string | null) => (await web.query("SELECT web_admin_set_setting($1, $2, 'boss@example.test') AS ok", [name, value])).rows[0].ok;
+  assert.equal(await set("toast_client_secret", "v1.sealed-secret"), true);
+  assert.equal(await set("turnstile_secret_key", "v1.sealed-turnstile"), true);
+  assert.equal(await set("turnstile_site_key", "site-key"), true);
+  assert.equal(await set("anything_else", "x"), false);
+
+  assert.equal((await web.query("SELECT web_secret('toast_client_secret') AS v")).rows[0].v, null);
+  assert.equal((await web.query("SELECT web_secret('turnstile_secret_key') AS v")).rows[0].v, "v1.sealed-turnstile");
+  const overview = (await web.query("SELECT web_admin_overview() AS o")).rows[0].o;
+  assert.ok(!JSON.stringify(overview).includes("sealed"), "no secret value is ever sent to the settings page");
+  assert.equal(overview.settings.toast_client_secret.value, null);
+  assert.equal(overview.settings.turnstile_site_key.value, "site-key");
+  assert.equal(overview.settings.toast_client_secret.updatedBy, "boss@example.test");
+  assert.ok(overview.events.every((e: { what: string }) => !e.what.includes("sealed")));
+
+  assert.deepEqual((await worker.query("SELECT * FROM worker_toast_settings()")).rows, [{ name: "toast_client_secret", value: "v1.sealed-secret" }]);
+  for (const sql of ["SELECT web_admin_overview()", "SELECT web_secret('turnstile_secret_key')", "SELECT * FROM settings"]) {
+    await assert.rejects(worker.query(sql), /permission denied/, sql);
+  }
+  assert.equal(await set("toast_client_secret", null), true);
+  assert.equal((await worker.query("SELECT * FROM worker_toast_settings()")).rows.length, 0);
+});
+
+test("admins, restaurants, logos and tablets from the settings page", { skip }, async () => {
+  const one = async (sql: string, params: unknown[] = []) => (await web.query(`SELECT ${sql} AS r`, params)).rows[0].r;
+  assert.equal(await one("web_is_admin('boss@example.test')"), false);
+  await owner.query("INSERT INTO admins (email) VALUES ('boss@example.test')");
+  assert.equal(await one("web_is_admin('Boss@Example.test')"), true);
+  assert.equal(await one("web_admin_set_admin('boss@example.test', false, 'boss@example.test')"), false, "the last admin stays");
+  assert.equal(await one("web_admin_set_admin('two@example.test', true, 'boss@example.test')"), true);
+  assert.equal(await one("web_admin_set_admin('boss@example.test', false, 'boss@example.test')"), false, "nobody removes themselves");
+  assert.equal(await one("web_admin_set_admin('two@example.test', false, 'boss@example.test')"), true);
+
+  for (let i = 0; i < 10; i++) await one("web_admin_login_record('ip-x', 'acct', false, 'x@example.test')");
+  assert.equal(await one("web_admin_login_allowed('ip-x', 'other')"), false);
+  assert.equal(await one("web_admin_login_allowed('ip-y', 'acct')"), false);
+  assert.equal(await one("web_admin_login_allowed('ip-y', 'other')"), true);
+
+  const guid = "1a2b3c4d-0000-0000-0000-123456789abc";
+  assert.equal(await one("web_admin_set_location('bao', 'Bao', '(555) 111-2222', $1, 'Mars/Olympus', 4, '#008060', 'boss@example.test')", [guid]), false);
+  assert.equal(await one("web_admin_set_location('bao', 'Bao', '(555) 111-2222', $1, 'America/Chicago', 3, '#008060', 'boss@example.test')", [guid]), true);
+  assert.deepEqual((await web.query("SELECT accent, has_logo FROM locations WHERE slug = 'bao'")).rows[0], { accent: "#008060", has_logo: false });
+
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+  assert.equal(await one("web_admin_set_logo('bao', 'image/png', $1, 'boss@example.test')", [png]), true);
+  assert.deepEqual((await web.query("SELECT * FROM web_logo('bao')")).rows[0], { mime: "image/png", bytes: png });
+  await assert.rejects(web.query("SELECT web_admin_set_logo('bao', 'image/svg+xml', $1, 'x')", [png]), /check constraint/);
+  assert.equal(await one("web_admin_set_logo('bao', NULL, NULL, 'boss@example.test')"), true);
+  assert.equal((await web.query("SELECT * FROM web_logo('bao')")).rows.length, 0);
+
+  const tablet = await one("web_admin_pair_tablet('bao', 'Back door', 'hash-of-code', 'boss@example.test')");
+  assert.equal((await web.query("SELECT * FROM web_pair_device('hash-of-code', 'tok-paired', 'ip-p')")).rows[0].result, "ok");
+  assert.ok(await board("tok-paired"));
+  assert.equal(await one("web_admin_revoke_tablet($1, 'boss@example.test')", [tablet]), true);
+  assert.equal(await board("tok-paired"), null);
+});
+
 test("overnight: stats are kept, orders and arrivals are deleted", { skip }, async () => {
   await owner.query("UPDATE arrivals SET checked_in_at = taken_out_at - interval '5 minutes'");
   await owner.query("UPDATE orders SET business_date = business_date - 1");
@@ -179,5 +269,5 @@ test("overnight: stats are kept, orders and arrivals are deleted", { skip }, asy
   assert.equal((await owner.query("SELECT count(*)::int AS n FROM orders")).rows[0].n, 0);
   assert.equal((await owner.query("SELECT count(*)::int AS n FROM arrivals")).rows[0].n, 0);
   const stats = (await owner.query("SELECT arrivals, median_wait_seconds FROM daily_stats")).rows;
-  assert.deepEqual(stats, [{ arrivals: 1, median_wait_seconds: 300 }]);
+  assert.deepEqual(stats, [{ arrivals: 2, median_wait_seconds: 300 }]);
 });

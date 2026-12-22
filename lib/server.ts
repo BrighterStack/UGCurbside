@@ -3,6 +3,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { Pool } from "pg";
+import { open } from "./secret-box";
 
 const globalForDb = globalThis as unknown as { pickupPool?: Pool };
 
@@ -58,7 +59,8 @@ export const GUEST_COOKIE_MAX_AGE = GUEST_TTL_MS / 1000;
 // In production the cookies carry the __Host- prefix: the browser then refuses them unless they are
 // Secure, host-only and set by this exact site.
 const COOKIE_PREFIX = process.env.NODE_ENV === "production" ? "__Host-" : "";
-export const guestCookieName = (slug: string) => `${COOKIE_PREFIX}guest_${slug}`;
+export const GUEST_COOKIE = `${COOKIE_PREFIX}guest`;
+export const ADMIN_COOKIE = `${COOKIE_PREFIX}admin`;
 export const TABLET_COOKIE = `${COOKIE_PREFIX}tablet`;
 
 export function signGuest(orderToken: string): string {
@@ -99,8 +101,37 @@ export function sameOrigin(request: Request): boolean {
   }
 }
 
+/** A value the web app keeps for 30 seconds, so a setting changed on the settings page is live within that. */
+function cached<T>(load: () => Promise<T>): () => Promise<T> {
+  let hit: { at: number; value: T } | null = null;
+  return async () => {
+    if (!hit || Date.now() - hit.at > 30_000) hit = { at: Date.now(), value: await load() };
+    return hit.value;
+  };
+}
+
+export type PublicConfig = { requireLast4: boolean; turnstileSiteKey: string | null };
+
+/** Settings every page may know. The settings page wins over the Railway variable. */
+export const publicConfig = cached<PublicConfig>(async () => {
+  const { rows } = await db().query("SELECT web_public_config() AS c");
+  const c = rows[0].c as PublicConfig;
+  return { requireLast4: c.requireLast4, turnstileSiteKey: c.turnstileSiteKey || process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || null };
+});
+
+const turnstileSecret = cached<string | null>(async () => {
+  const { rows } = await db().query("SELECT web_secret('turnstile_secret_key') AS v");
+  return rows[0].v ? open(rows[0].v) : process.env.TURNSTILE_SECRET_KEY || null;
+});
+
+/** sha256 of the status page's token, from the settings page or the STATUS_TOKEN variable. */
+export const statusTokenHash = cached<string | null>(async () => {
+  const { rows } = await db().query("SELECT web_secret('status_token_hash') AS v");
+  return rows[0].v ?? (process.env.STATUS_TOKEN ? sha256(process.env.STATUS_TOKEN) : null);
+});
+
 export async function verifyTurnstile(token: unknown, request: Request): Promise<boolean> {
-  const key = process.env.TURNSTILE_SECRET_KEY;
+  const key = await turnstileSecret();
   if (!key) return process.env.NODE_ENV !== "production";
   if (typeof token !== "string" || !token) return false;
   try {
@@ -118,21 +149,22 @@ export async function verifyTurnstile(token: unknown, request: Request): Promise
   }
 }
 
-export type PublicLocation = { id: number; slug: string; name: string; phone: string | null };
+export type PublicLocation = { id: number; slug: string; name: string; phone: string | null; accent: string; logo_version: number; has_logo: boolean };
+const LOCATION_COLUMNS = "id, slug, name, phone, accent, logo_version, has_logo";
 
 export async function getLocation(slug: string): Promise<PublicLocation | null> {
-  const { rows } = await db().query<PublicLocation>("SELECT id, slug, name, phone FROM locations WHERE slug = $1", [slug]);
+  const { rows } = await db().query<PublicLocation>(`SELECT ${LOCATION_COLUMNS} FROM locations WHERE slug = $1`, [slug]);
   return rows[0] ?? null;
 }
 
 export async function listLocations(): Promise<PublicLocation[]> {
-  return (await db().query<PublicLocation>("SELECT id, slug, name, phone FROM locations ORDER BY id")).rows;
+  return (await db().query<PublicLocation>(`SELECT ${LOCATION_COLUMNS} FROM locations ORDER BY id`)).rows;
 }
 
-export const cookieOptions = (maxAge: number) => ({
+export const cookieOptions = (maxAge: number, sameSite: "lax" | "strict" = "lax") => ({
   httpOnly: true,
   secure: process.env.NODE_ENV === "production",
-  sameSite: "lax" as const,
+  sameSite,
   path: "/",
   maxAge,
 });
@@ -140,4 +172,51 @@ export const cookieOptions = (maxAge: number) => ({
 /** Log an error without request bodies: no phone digits or car details reach the logs. */
 export function logError(where: string, err: unknown) {
   console.error(`${where}:`, err instanceof Error ? err.message : "unknown error");
+}
+
+// Admin session: proof that this browser signed in with a BunOS account that is on the admin list.
+// Signed, not stored, and good for 8 hours; the admin list is checked again on every request.
+const ADMIN_TTL_MS = 8 * 60 * 60 * 1000;
+export const ADMIN_COOKIE_MAX_AGE = ADMIN_TTL_MS / 1000;
+
+export function signAdmin(email: string): string {
+  const payload = `${Buffer.from(email).toString("base64url")}.${Date.now() + ADMIN_TTL_MS}`;
+  return `${payload}.${hmac(`admin:${payload}`)}`;
+}
+
+export function readAdmin(token: string | undefined): string | null {
+  if (!token) return null;
+  const [who, expires, signature] = token.split(".");
+  if (!who || !expires || !signature) return null;
+  const expected = Buffer.from(hmac(`admin:${who}.${expires}`));
+  const given = Buffer.from(signature);
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+  return Number(expires) > Date.now() ? Buffer.from(who, "base64url").toString("utf8") : null;
+}
+
+/** The signed-in admin's email, or null. Someone taken off the admin list is out at once. */
+export async function currentAdmin(): Promise<string | null> {
+  const email = readAdmin((await cookies()).get(ADMIN_COOKIE)?.value);
+  if (!email) return null;
+  const { rows } = await db().query("SELECT web_is_admin($1) AS ok", [email]);
+  return rows[0].ok === true ? email : null;
+}
+
+/** Key for rate limits on one account, without storing the email it was tried with. */
+export const accountKey = (email: string) => hmac(`account:${email}`);
+
+/** Black or white, whichever reads better on the restaurant's colour. */
+export function inkOn(accent: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(accent.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? "#111111" : "#ffffff";
+}
+
+export type Brand = { slug: string; name: string; phone: string | null; accent: string; ink: string; logo: string | null };
+
+/** What the guest page needs to dress itself as one restaurant. */
+export async function brands(): Promise<Brand[]> {
+  return (await listLocations()).map((l) => ({
+    slug: l.slug, name: l.name, phone: l.phone, accent: l.accent, ink: inkOn(l.accent),
+    logo: l.has_logo ? `/api/logo/${l.slug}?v=${l.logo_version}` : null,
+  }));
 }

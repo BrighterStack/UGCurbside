@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type GuestState = "matched" | "preparing" | "late" | "ready" | "on_its_way" | "cancelled";
-type Status = { state: GuestState; orderNumber: string; car: string | null; spot: string | null; stale: boolean };
+type Status = { state: GuestState; slug: string; orderNumber: string; car: string | null; spot: string | null; stale: boolean };
 type Step = "loading" | "find" | "arrive" | "status";
+export type Brand = { slug: string; name: string; phone: string | null; accent: string; ink: string; logo: string | null };
 
 declare global {
   interface Window {
@@ -21,6 +22,34 @@ const DONE: GuestState[] = ["on_its_way", "cancelled"];
 const STEPS = ["Checked in", "Being prepared", "Ready", "On its way"];
 const STEP_OF: Record<GuestState, number> = { matched: 0, preparing: 1, late: 1, ready: 2, on_its_way: 4, cancelled: 0 };
 
+/** The restaurant's uploaded logo, or a drawn mark in its colour until one is uploaded. */
+export function BrandMark({ brand, size = 64 }: { brand: Brand; size?: number }) {
+  if (brand.logo) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img className="mark" src={brand.logo} alt={brand.name} width={size} height={size} />;
+  }
+  const bao = brand.slug === "bao";
+  return (
+    <svg className="mark drawn" width={size} height={size} viewBox="0 0 64 64" role="img" aria-label={brand.name}>
+      <rect width="64" height="64" rx="18" fill={brand.ink} />
+      {bao ? (
+        <g fill="none" stroke={brand.accent} strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 42c0-13 9-23 20-23s20 10 20 23z" fill={brand.accent} fillOpacity="0.14" />
+          <path d="M32 19c-3 5-3 9 0 13M23 24c-1 4 0 7 3 10M41 24c1 4 0 7-3 10" />
+          <path d="M10 48h44" />
+        </g>
+      ) : (
+        <g fill="none" stroke={brand.accent} strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M13 29c0-9 8-15 19-15s19 6 19 15z" fill={brand.accent} fillOpacity="0.14" />
+          <path d="M11 36h42M14 43h36" />
+          <path d="M15 43v2a6 6 0 0 0 6 6h22a6 6 0 0 0 6-6v-2" />
+          <path d="M25 21h.01M32 19h.01M39 21h.01" />
+        </g>
+      )}
+    </svg>
+  );
+}
+
 function Progress({ state }: { state: GuestState }) {
   const current = STEP_OF[state];
   return (
@@ -35,8 +64,12 @@ function Progress({ state }: { state: GuestState }) {
   );
 }
 
-export default function GuestFlow(props: { slug: string; name: string; phone: string | null; turnstileSiteKey: string | null }) {
-  const { slug, name, phone, turnstileSiteKey } = props;
+/**
+ * slug: the restaurant this link is for, or null for the one link that covers every restaurant.
+ * Until the order is found on that link, the page wears no restaurant's colours.
+ */
+export default function GuestFlow(props: { slug: string | null; brands: Brand[]; requireLast4: boolean; turnstileSiteKey: string | null }) {
+  const { slug, brands, requireLast4, turnstileSiteKey } = props;
   const [step, setStep] = useState<Step>("loading");
   const [status, setStatus] = useState<Status | null>(null);
   const [down, setDown] = useState(false);
@@ -50,7 +83,10 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
   const widgetEl = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
   const failures = useRef(0);
+  const [choosing, setChoosing] = useState(false);
 
+  const brand = brands.find((b) => b.slug === (status?.slug ?? slug)) ?? null;
+  const phone = brand?.phone ?? null;
   const callUs = phone ? <a href={`tel:${phone.replace(/[^\d+]/g, "")}`}>{phone}</a> : <>the restaurant</>;
 
   const apply = useCallback((next: Status | null) => {
@@ -64,7 +100,7 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch(`/api/guest/status?slug=${encodeURIComponent(slug)}`, { cache: "no-store" });
+      const res = await fetch(`/api/guest/status`, { cache: "no-store" });
       const body = await res.json();
       if (!res.ok || !body.ok) throw new Error("status failed");
       failures.current = 0;
@@ -75,7 +111,7 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
       if (++failures.current >= 2) setDown(true);
       return undefined;
     }
-  }, [slug]);
+  }, []);
 
   // On open: pick up where this phone left off.
   useEffect(() => {
@@ -125,7 +161,7 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
       widgetId.current = null;
       setBotToken(null);
     };
-  }, [step, turnstileSiteKey]);
+  }, [step, choosing, turnstileSiteKey]);
 
   async function post(path: string, payload: object) {
     setBusy(true);
@@ -134,7 +170,7 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
       const res = await fetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, ...payload }),
+        body: JSON.stringify(payload),
       });
       const body = await res.json();
       if (body.reason === "down" || (!res.ok && !body.reason)) throw new Error("down");
@@ -148,17 +184,19 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
     }
   }
 
-  async function findOrder(event: React.FormEvent) {
-    event.preventDefault();
-    const body = await post("/api/guest/match", { orderNumber, last4, turnstileToken: botToken });
+  async function findOrder(event: React.FormEvent | null, at: string | null = slug) {
+    event?.preventDefault();
+    const body = await post("/api/guest/match", { slug: at, orderNumber, last4, turnstileToken: botToken });
     if (!body) return;
+    setChoosing(false);
     if (body.ok && body.status) {
       apply(body.status);
       return;
     }
     if (widgetId.current) window.turnstile?.reset(widgetId.current);
     setBotToken(null);
-    if (body.reason === "rate_limited") setError("rate_limited");
+    if (body.reason === "choose") setChoosing(true);
+    else if (body.reason === "rate_limited") setError("rate_limited");
     else if (body.reason === "bot") setError("bot");
     else setError("not_found");
   }
@@ -172,20 +210,31 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
   }
 
   async function startOver() {
-    await fetch(`/api/guest/status?slug=${encodeURIComponent(slug)}`, { method: "DELETE" }).catch(() => {});
+    await fetch(`/api/guest/status`, { method: "DELETE" }).catch(() => {});
     setOrderNumber("");
     setLast4("");
     setCar("");
     setSpot("");
     setError(null);
+    setChoosing(false);
     apply(null);
   }
 
+  const ready = !busy && (!turnstileSiteKey || !!botToken);
+  const dress = brand ? ({ "--accent": brand.accent, "--accent-ink": brand.ink } as React.CSSProperties) : undefined;
+
   return (
-    <main className="guest">
-      <header>
-        <p className="restaurant">{name}</p>
-        <h1>Curbside pickup</h1>
+    <main className={`guest${brand ? " branded" : ""}`} style={dress}>
+      <header className="hero">
+        {brand ? (
+          <BrandMark brand={brand} />
+        ) : (
+          <div className="marks">{brands.map((b) => <BrandMark key={b.slug} brand={{ ...b, ink: b.accent, accent: b.ink }} size={48} />)}</div>
+        )}
+        <div>
+          <p className="restaurant">{brand ? brand.name : brands.map((b) => b.name).join(" · ")}</p>
+          <h1>Curbside pickup</h1>
+        </div>
         {status && <p className="order">Order #{status.orderNumber}</p>}
       </header>
 
@@ -198,7 +247,24 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
 
       {step === "loading" && <div className="skeleton" aria-label="Loading" />}
 
-      {step === "find" && (
+      {step === "find" && choosing && (
+        <section>
+          <p className="lead">Which restaurant is order #{orderNumber.replace(/^#/, "")} from?</p>
+          <div className="choices">
+            {brands.map((b) => (
+              <button key={b.slug} type="button" className="choice" disabled={!ready} onClick={() => findOrder(null, b.slug)}
+                style={{ "--accent": b.accent, "--accent-ink": b.ink } as React.CSSProperties}>
+                <BrandMark brand={b} size={44} />
+                {b.name}
+              </button>
+            ))}
+          </div>
+          {turnstileSiteKey && <div ref={widgetEl} className="turnstile" />}
+          <button type="button" className="link" onClick={() => setChoosing(false)}>Back</button>
+        </section>
+      )}
+
+      {step === "find" && !choosing && (
         <form onSubmit={findOrder}>
           <p className="lead">Let us know you&apos;re here and we&apos;ll bring your order out to your car.</p>
           <label>
@@ -206,11 +272,13 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
             <input inputMode="numeric" autoComplete="off" required maxLength={12} value={orderNumber}
               onChange={(e) => setOrderNumber(e.target.value)} placeholder="From your text" />
           </label>
-          <label>
-            Last 4 digits of your phone number
-            <input inputMode="numeric" autoComplete="off" required pattern="\d{4}" maxLength={4} value={last4}
-              onChange={(e) => setLast4(e.target.value.replace(/\D/g, ""))} placeholder="The phone on the order" />
-          </label>
+          {requireLast4 && (
+            <label>
+              Last 4 digits of your phone number
+              <input inputMode="numeric" autoComplete="off" required pattern="\d{4}" maxLength={4} value={last4}
+                onChange={(e) => setLast4(e.target.value.replace(/\D/g, ""))} placeholder="The phone on the order" />
+            </label>
+          )}
           {turnstileSiteKey && <div ref={widgetEl} className="turnstile" />}
           {error === "not_found" && (
             <p className="notice bad" role="alert">
@@ -222,7 +290,7 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
             <p className="notice bad" role="alert">Too many tries. Please wait a few minutes, or call us at {callUs}.</p>
           )}
           {error === "bot" && <p className="notice bad" role="alert">Please complete the check above and try again.</p>}
-          <button className="button" disabled={busy || (!!turnstileSiteKey && !botToken)}>
+          <button className="button" disabled={!ready}>
             {busy ? "Looking…" : "Find my order"}
           </button>
           <p className="small">No order number? Call us at {callUs}.</p>
@@ -254,7 +322,7 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
             <>
               <p className="big">On its way to your car.</p>
               <Progress state={status.state} />
-              <p>Thanks for ordering with {name}. Enjoy!</p>
+              <p>Thanks for ordering with {brand?.name ?? "us"}. Enjoy!</p>
             </>
           )}
           {status.state !== "cancelled" && status.state !== "on_its_way" && (
@@ -282,7 +350,9 @@ export default function GuestFlow(props: { slug: string; name: string; phone: st
       )}
 
       <footer>
-        {name}{phone && <> · {callUs}</>}
+        {brand
+          ? <>{brand.name}{phone && <> · {callUs}</>}</>
+          : brands.map((b) => <span key={b.slug}>{b.name}{b.phone && <> · <a href={`tel:${b.phone.replace(/[^\d+]/g, "")}`}>{b.phone}</a></>}</span>)}
       </footer>
     </main>
   );

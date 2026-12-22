@@ -7,6 +7,9 @@
 //   npm run admin -- tablet revoke <id>               cuts off a lost tablet
 //   npm run admin -- tablet log                       who was paired and revoked, and when
 //   npm run admin -- stats
+//   npm run admin -- admin add <email>                lets that BunOS account open the settings page
+//   npm run admin -- admin list | admin remove <email>
+// Everything above except "admin add" can also be done on the settings page (/admin).
 import { createHash, randomInt } from "node:crypto";
 import { Client } from "pg";
 
@@ -66,13 +69,23 @@ async function main() {
          FROM device_events e JOIN devices d ON d.id = e.device_id JOIN locations l ON l.id = d.location_id
          ORDER BY e.at DESC LIMIT 100`,
       )).rows);
+    } else if (group === "admin" && action === "add" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rest[0] ?? "")) {
+      const res = await db.query("INSERT INTO admins (email, added_by) VALUES (lower($1), 'setup script') ON CONFLICT DO NOTHING", [rest[0]]);
+      if (res.rowCount) await db.query("INSERT INTO admin_events (who, what) VALUES ('setup script', 'added admin ' || lower($1))", [rest[0]]);
+      console.log(res.rowCount ? "admin added" : "already an admin");
+    } else if (group === "admin" && action === "list") {
+      console.table((await db.query("SELECT email, added_at, added_by FROM admins ORDER BY added_at")).rows);
+    } else if (group === "admin" && action === "remove" && rest[0]) {
+      const res = await db.query("DELETE FROM admins WHERE email = lower($1)", [rest[0]]);
+      if (res.rowCount) await db.query("INSERT INTO admin_events (who, what) VALUES ('setup script', 'removed admin ' || lower($1))", [rest[0]]);
+      console.log(res.rowCount ? "admin removed" : "no such admin");
     } else if (group === "stats") {
       console.table((await db.query(
         `SELECT l.slug, s.date::text, s.arrivals, s.median_wait_seconds
          FROM daily_stats s JOIN locations l ON l.id = s.location_id ORDER BY s.date DESC, l.id LIMIT 60`,
       )).rows);
     } else {
-      console.log("usage: location list | location set <slug> [--toast-guid ..] [--phone ..] [--name ..] [--timezone ..] [--closeout-hour ..] | tablet pair <slug> [name] | tablet list | tablet revoke <id> | tablet log | stats");
+      console.log("usage: location list | location set <slug> [--toast-guid ..] [--phone ..] [--name ..] [--timezone ..] [--closeout-hour ..] | tablet pair <slug> [name] | tablet list | tablet revoke <id> | tablet log | stats | admin add <email> | admin list | admin remove <email>");
       process.exitCode = 1;
     }
   } finally {

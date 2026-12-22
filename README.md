@@ -8,7 +8,8 @@ link opens this app.
 
 | Part | Where | Runs as |
 |------|-------|---------|
-| Guest page (`/bun`, `/bao`; `/` asks which restaurant) | `app/[slug]`, `components/GuestFlow.tsx` | Web service, public |
+| Guest page (`/` is the one link for every restaurant; `/bun`, `/bao` also work) | `app/page.tsx`, `app/[slug]`, `components/GuestFlow.tsx` | Web service, public |
+| Settings page (`/admin`), BunOS sign-in | `app/admin`, `app/api/admin`, `components/AdminSettings.tsx` | Web service, admins only |
 | Staff tablet page (`/tablet`) | `app/tablet`, `components/Tablet.tsx` | Web service, public |
 | Status page for BunOS (`/api/status`) | `app/api/status` | Web service, public |
 | Sync worker | `worker/` | Worker service, no public domain |
@@ -17,7 +18,20 @@ link opens this app.
 
 ## Security
 
-- Only the worker holds Toast keys, and it has no HTTP server.
+- Only the worker can read the Toast keys, and it has no HTTP server. An admin saves them on the
+  settings page: the web service encrypts them (`SETTINGS_KEY`) and writes them, but its database
+  role has no way to read them back (`web_secret` returns only the Turnstile secret and the status
+  token's hash). This is looser than keeping the keys off the web service altogether: a broken-into
+  web service could replace the Toast keys, though not read them.
+- The settings page is for admins only. They sign in with their BunOS account (the password goes
+  straight to BunOS and is never stored here), and their email must be on this app's admin list.
+  The first admin is added with `npm run admin -- admin add <email>`. Sessions last 8 hours, the
+  list is checked on every request, failed sign-ins are limited to 10 per device and per account
+  per 15 minutes, and every change is recorded (who and what, never the value).
+- A guest finds an order by its number alone. Asking for the last 4 digits of the phone is a
+  switch on the settings page, **off by default**: with it off, anyone who knows or guesses a
+  waiting order's number can check in for it. An order that was picked up or cancelled can never
+  be found, and one device can match at most 30 orders an hour.
 - The web service connects as the `pickup_web` role, which cannot read any table except the public
   columns of `locations`. Everything else goes through the `web_*` functions in the migrations
   (match one order, add or update an arrival, the tablet's own board).
@@ -26,7 +40,7 @@ link opens this app.
 - Orders are addressed by a random token, never by a countable id, so even a broken-into web
   service cannot walk through today's orders.
 - Guessing is limited: 5 failed order lookups per device per 10 minutes. After 10 failed tries in an
-  hour an order locks for every device that guessed, while the real guest's own device still gets in;
+  hour an order number locks for every device that guessed, while the real guest's own device still gets in;
   after 100 nobody does. Pairing codes allow 5 failed tries per device per 10 minutes. The checks are
   serialised in the database, so parallel requests cannot overshoot them.
 - "Device" means the client address in the one header named by `CLIENT_IP_HEADER` (default
@@ -69,12 +83,15 @@ One project with three services:
 
 1. **Postgres**, with no public networking.
 2. **worker**: start command `npm run worker`, no public domain.
-   Variables: `WORKER_DATABASE_URL` (the `pickup_worker` role), `TOAST_CLIENT_ID`, `TOAST_CLIENT_SECRET`, `TOAST_API_HOST`.
+   Variables: `WORKER_DATABASE_URL` (the `pickup_worker` role), `SETTINGS_KEY`.
 3. **web**: build `npm run build`, start `npm run start`, public domain.
    Variables: `WEB_DATABASE_URL` (the `pickup_web` role with `WEB_DB_PASSWORD`), `SESSION_SECRET`,
-   `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `STATUS_TOKEN`, `CLIENT_IP_HEADER`.
+   `SETTINGS_KEY` (the same value as the worker's), `BUNOS_SUPABASE_URL`,
+   `BUNOS_SUPABASE_PUBLISHABLE_KEY`, `CLIENT_IP_HEADER`.
 
-Neither service is given the owner `DATABASE_URL`, and the web service gets no Toast variable.
+The Toast keys, Turnstile keys and the status page token are set on the settings page (`/admin`),
+not as variables; the older `TOAST_*`, `TURNSTILE_*` and `STATUS_TOKEN` variables still work when
+nothing is saved there. Neither service is given the owner `DATABASE_URL`.
 Migrations are run by hand with the owner connection, before deploying code that needs them:
 
 ```bash
@@ -83,9 +100,11 @@ DATABASE_URL=<owner url> WEB_DB_PASSWORD=... WORKER_DB_PASSWORD=... npm run migr
 
 ## Setup script
 
+Everything here except adding the first admin can also be done on the settings page.
 Run with the owner `DATABASE_URL`:
 
 ```bash
+npm run admin -- admin add you@example.com     # lets that BunOS account open /admin
 npm run admin -- location set bun --toast-guid <restaurant guid> --phone "(555) 555-0100"
 npm run admin -- tablet pair bun "Front pass"   # prints a one-time code, good for 15 minutes
 npm run admin -- tablet list
@@ -106,7 +125,7 @@ screen awake, the page shows a yellow notice telling staff to set the screen tim
 
 ## Status page
 
-`GET /api/status` with `Authorization: Bearer $STATUS_TOKEN` (in production the page is closed until the token is set) returns, per restaurant,
+`GET /api/status` with `Authorization: Bearer <token>` (the token is made on the settings page and shown once; in production the page is closed until one exists) returns, per restaurant,
 `tabletLastSeenAt`, `toastLastSyncAt`, and the same as `tabletQuietSeconds` / `toastQuietSeconds`
 (`null` if never). BunOS's 5-minute job reads this and posts to WhatsApp; that job lives in BunOS,
 not here.

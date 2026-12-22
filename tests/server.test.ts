@@ -49,3 +49,24 @@ test("spot and car text are cleaned", () => {
   assert.equal(cleanCar("  Blue\u202E   Honda\u0000 "), "Blue Honda");
   assert.equal(cleanCar("x".repeat(200)).length, 80);
 });
+
+test("saved API keys are sealed, and a changed or foreign value is refused", async () => {
+  process.env.SETTINGS_KEY = "ab".repeat(32);
+  const box = await import("../lib/secret-box");
+  const sealed = box.seal("toast-secret-123");
+  assert.ok(sealed.startsWith("v1.") && !sealed.includes("toast-secret-123"));
+  assert.notEqual(sealed, box.seal("toast-secret-123"));
+  assert.equal(box.open(sealed), "toast-secret-123");
+  assert.throws(() => box.open(sealed.slice(0, -2) + (sealed.endsWith("AA") ? "BB" : "AA")));
+  process.env.SETTINGS_KEY = "cd".repeat(32);
+  assert.throws(() => box.open(sealed));
+});
+
+test("BunOS sign-in refuses a secret key and a non-https address", async () => {
+  const { bunosConfig } = await import("../lib/bunos");
+  assert.deepEqual(bunosConfig({ BUNOS_SUPABASE_URL: "https://x.supabase.co/", BUNOS_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_abc" }), { url: "https://x.supabase.co", key: "sb_publishable_abc" });
+  assert.equal(bunosConfig({ BUNOS_SUPABASE_URL: "https://x.supabase.co", BUNOS_SUPABASE_PUBLISHABLE_KEY: "sb_secret_abc" }), null);
+  assert.equal(bunosConfig({ BUNOS_SUPABASE_URL: "http://x.supabase.co", BUNOS_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_abc" }), null);
+  const serviceRole = `a.${Buffer.from(JSON.stringify({ role: "service_role" })).toString("base64url")}.c`;
+  assert.equal(bunosConfig({ BUNOS_SUPABASE_URL: "https://x.supabase.co", BUNOS_SUPABASE_PUBLISHABLE_KEY: serviceRole }), null);
+});

@@ -4,6 +4,8 @@ export type GuestState = "matched" | "preparing" | "late" | "ready" | "on_its_wa
 
 export type GuestStatus = {
   state: GuestState;
+  /** The restaurant the order is at. */
+  slug: string;
   orderNumber: string;
   /** The car and spot the guest gave; before check-in, the car on the order. */
   car: string | null;
@@ -15,11 +17,11 @@ export type GuestStatus = {
 const LATE_AFTER_MS = 10 * 60_000;
 const STALE_AFTER_MS = 2 * 60_000;
 
-/** The guest's view of one order at one restaurant, or null if the session no longer applies. */
-export async function guestStatus(orderToken: string, slug: string): Promise<GuestStatus | null> {
+/** The guest's view of one order, or null if the session no longer applies. */
+export async function guestStatus(orderToken: string): Promise<GuestStatus | null> {
   const { rows } = await db().query("SELECT * FROM web_order_status($1)", [orderToken]);
   const row = rows[0];
-  if (!row || row.slug !== slug) return null;
+  if (!row) return null;
 
   let state: GuestState;
   if (row.status === "voided") state = "cancelled";
@@ -31,6 +33,7 @@ export async function guestStatus(orderToken: string, slug: string): Promise<Gue
 
   return {
     state,
+    slug: row.slug,
     orderNumber: row.order_number,
     car: row.car ?? row.order_car,
     spot: row.spot,

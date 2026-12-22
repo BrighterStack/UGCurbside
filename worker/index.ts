@@ -1,6 +1,7 @@
 // Private sync worker: copies today's curbside orders from Toast into the curbside
 // database every ~30 seconds. It has no HTTP server and only ever reads from Toast.
 import { Pool } from "pg";
+import { open } from "../lib/secret-box";
 import { ToastClient } from "./toast";
 import { writeOrders } from "./sync";
 
@@ -18,13 +19,28 @@ function env(name: string): string {
 type Location = { id: number; slug: string; toast_restaurant_guid: string; business_date: number };
 type SyncState = { businessDate: number; lastFullAt: number; lastSyncAt: number };
 
+type ToastKeys = { host: string; clientId: string; clientSecret: string };
+
+/**
+ * The Toast keys: the ones saved on the settings page (encrypted there, opened here with
+ * SETTINGS_KEY), or else the TOAST_* variables. Null until both the ID and the secret exist.
+ */
+async function toastKeys(db: Pool): Promise<ToastKeys | null> {
+  const { rows } = await db.query<{ name: string; value: string }>("SELECT * FROM worker_toast_settings()");
+  const saved = new Map(rows.map((r) => [r.name, r.value]));
+  const sealed = (name: string) => (saved.has(name) ? open(saved.get(name)!) : undefined);
+  const clientId = sealed("toast_client_id") ?? process.env.TOAST_CLIENT_ID;
+  const clientSecret = sealed("toast_client_secret") ?? process.env.TOAST_CLIENT_SECRET;
+  if (!clientId || !clientSecret) return null;
+  return { host: saved.get("toast_api_host") ?? process.env.TOAST_API_HOST ?? "https://ws-api.toasttab.com", clientId, clientSecret };
+}
+
 async function main() {
   const db = new Pool({ connectionString: env("WORKER_DATABASE_URL"), max: 3 });
-  const toast = new ToastClient(
-    process.env.TOAST_API_HOST ?? "https://ws-api.toasttab.com",
-    env("TOAST_CLIENT_ID"),
-    env("TOAST_CLIENT_SECRET"),
-  );
+  let toast: ToastClient | null = null;
+  let keysInUse = "";
+  let said = "";
+  const say = (message: string) => { if (message !== said) console.log((said = message)); };
   const state = new Map<number, SyncState>();
   let lastCleanupAt = 0;
   let stopping = false;
@@ -34,11 +50,21 @@ async function main() {
   while (!stopping) {
     const startedAt = Date.now();
     try {
+      // Keys changed on the settings page are picked up on the next pass, with no restart.
+      const keys = await toastKeys(db);
+      const fingerprint = keys ? `${keys.host}|${keys.clientId}|${keys.clientSecret}` : "";
+      if (fingerprint !== keysInUse) {
+        keysInUse = fingerprint;
+        toast = keys ? new ToastClient(keys.host, keys.clientId, keys.clientSecret) : null;
+        state.clear();
+        say(keys ? "Toast keys loaded" : "waiting: the Toast keys are not set yet (settings page, API keys)");
+      }
       const { rows: locations } = await db.query<Location>(
         `SELECT id, slug, toast_restaurant_guid, current_business_date(id) AS business_date
          FROM locations WHERE toast_restaurant_guid IS NOT NULL`,
       );
-      for (const location of locations) {
+      const client = toast;
+      for (const location of client ? locations : []) {
         try {
           const prev = state.get(location.id);
           const now = Date.now();
@@ -46,8 +72,8 @@ async function main() {
             || now - prev.lastFullAt > FULL_SYNC_EVERY_MS
             || now - prev.lastSyncAt > 30 * 60_000;
           const orders = full
-            ? await toast.ordersForBusinessDate(location.toast_restaurant_guid, location.business_date)
-            : await toast.ordersModifiedBetween(
+            ? await client!.ordersForBusinessDate(location.toast_restaurant_guid, location.business_date)
+            : await client!.ordersModifiedBetween(
                 location.toast_restaurant_guid, new Date(prev.lastSyncAt - OVERLAP_MS), new Date(now + 60_000));
           const written = await writeOrders(db, location.id, location.business_date, orders);
           state.set(location.id, {
