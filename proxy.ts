@@ -1,5 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 
+/**
+ * A restaurant's own short domain opens that restaurant's check-in page at its root, and nothing
+ * else: the settings and tablet pages live only on the main address. "www." is treated the same.
+ */
+const RESTAURANT_DOMAINS: Record<string, string> = {
+  "buncurbside.com": "bun",
+  "baocurbside.com": "bao",
+};
+
+function restaurantFor(request: NextRequest): string | null {
+  const host = (request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? "")
+    .split(",")[0].trim().toLowerCase().replace(/:\d+$/, "").replace(/^www\./, "");
+  return RESTAURANT_DOMAINS[host] ?? null;
+}
+
 // Strict Content-Security-Policy with a per-request nonce. The only outside origin is Cloudflare Turnstile.
 export function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
@@ -21,7 +36,22 @@ export function proxy(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", csp);
-  const response = NextResponse.next({ request: { headers: requestHeaders } });
+
+  const slug = restaurantFor(request);
+  let response: NextResponse;
+  // Files (the icon, the web manifest) are served as they are on every domain.
+  if (!slug || request.nextUrl.pathname.includes(".")) response = NextResponse.next({ request: { headers: requestHeaders } });
+  else if (request.nextUrl.pathname === "/") {
+    const url = request.nextUrl.clone();
+    url.pathname = `/${slug}`;
+    response = NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+  } else if (/^\/(admin|tablet)(\/|$)/.test(request.nextUrl.pathname)) {
+    response = new NextResponse("Not found", { status: 404 });
+  } else {
+    // Any other page on a restaurant's domain (another restaurant's link, a mistyped path) goes to its front page.
+    // A relative address, so it stays on whichever domain the guest used.
+    response = new NextResponse(null, { status: 307, headers: { Location: "/" } });
+  }
   response.headers.set("Content-Security-Policy", csp);
   return response;
 }
