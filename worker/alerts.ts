@@ -17,19 +17,27 @@ export type Alert = {
   createdAt: string;
 };
 
-export type GuestAlertRow = { arrival_id: string | number; kind: "guest_waiting_no_tablet" | "guest_waiting_after_ready"; slug: string; name: string; order_number: string; minutes: number };
+export type GuestAlertRow = { arrival_id: string | number; kind: "guest_waiting_no_tablet" | "guest_waiting_after_ready"; slug: string; name: string; order_number: string; minutes: number; /** 0 for the first alert, then 1, 2, ... for each 5-minute reminder. */ repeat?: number };
 
-/** The id is fixed per arrival and kind, so a retry after a failed send is never a second alert in BunOS. */
+/**
+ * The id is fixed per arrival, kind and reminder number, so a retry after a failed send is never a
+ * second alert in BunOS, while each reminder is a new one there.
+ */
 export function guestAlert(row: GuestAlertRow, now: number = Date.now()): Alert {
   const noTablet = row.kind === "guest_waiting_no_tablet";
+  const repeat = row.repeat ?? 0;
   return {
-    id: `curbside-${row.kind}-${row.arrival_id}`,
+    id: `curbside-${row.kind}-${row.arrival_id}${repeat ? `-r${repeat}` : ""}`,
     type: row.kind,
     slug: row.slug,
     name: row.name,
-    title: noTablet
-      ? `${row.name} curbside: a guest is waiting for order #${row.order_number} and the tablet is not on`
-      : `${row.name} curbside: order #${row.order_number} is ready and the guest has waited ${row.minutes} min`,
+    title: repeat
+      ? (noTablet
+        ? `${row.name} curbside: still waiting, ${row.minutes} min. Order #${row.order_number}, and the tablet is not on`
+        : `${row.name} curbside: still waiting, ${row.minutes} min since order #${row.order_number} was ready`)
+      : (noTablet
+        ? `${row.name} curbside: a guest is waiting for order #${row.order_number} and the tablet is not on`
+        : `${row.name} curbside: order #${row.order_number} is ready and the guest has waited ${row.minutes} min`),
     detail: noTablet
       ? "A guest checked in for curbside pickup, but no tablet at the restaurant has the pickup screen open, so nobody there has been told."
       : "The guest is here and the order is ready, but nobody has tapped Taking it out.",

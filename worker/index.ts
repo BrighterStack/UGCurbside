@@ -53,6 +53,8 @@ const reason = (err: unknown) => {
   return (/^fetch failed$|timed? ?out|aborted/i.test(message) ? "Toast could not be reached" : message).slice(0, 200);
 };
 
+const GUEST_ALERTS_EVERY_MS = 5_000;
+
 async function main() {
   const db = new Pool({ connectionString: env("WORKER_DATABASE_URL"), max: 3 });
   const tracker = new AlertTracker();
@@ -73,6 +75,21 @@ async function main() {
     const result = await sendAlert(target, alert);
     console.log(`alert ${result.detail}`);
     await report("alert", result.ok, result.detail);
+  };
+
+  // A guest waiting with no tablet on, or waiting over 4 minutes with the order ready. Marked
+  // sent only when BunOS took it, so one it refused is tried again while the guest still waits.
+  let alertsTarget: AlertTarget | null = null;
+  const sendGuestAlerts = async () => {
+    if (!alertsTarget) return;
+    const { rows: due } = await db.query<GuestAlertRow>("SELECT * FROM worker_guest_alerts()");
+    for (const row of due) {
+      const result = await sendAlert(alertsTarget, guestAlert(row));
+      console.log(`alert ${result.detail}`);
+      await report("alert", result.ok, result.detail);
+      if (!result.ok) break;
+      await db.query("SELECT worker_guest_alert_sent($1, $2)", [row.arrival_id, row.kind]);
+    }
   };
 
   console.log("sync worker started");
@@ -156,16 +173,8 @@ async function main() {
       }
       // A guest waiting with no tablet on, or waiting over 4 minutes with the order ready. Marked
       // sent only when BunOS took it, so one it refused is tried again while the guest still waits.
-      if (settings.alerts) {
-        const { rows: due } = await db.query<GuestAlertRow>("SELECT * FROM worker_guest_alerts()");
-        for (const row of due) {
-          const result = await sendAlert(settings.alerts, guestAlert(row));
-          console.log(`alert ${result.detail}`);
-          await report("alert", result.ok, result.detail);
-          if (!result.ok) break;
-          await db.query("SELECT worker_guest_alert_sent($1, $2)", [row.arrival_id, row.kind]);
-        }
-      }
+      alertsTarget = settings.alerts;
+      await sendGuestAlerts();
       // Handoff times go to BunOS as they happen; anything unsent waits (up to 7 days) and is retried.
       if (settings.data) {
         const result = await sendHandoffs(db, settings.data);
@@ -182,8 +191,12 @@ async function main() {
     } catch (err) {
       console.error("sync loop failed:", reason(err));
     }
-    const wait = Math.max(1000, SYNC_EVERY_MS - (Date.now() - startedAt));
-    await new Promise((resolve) => setTimeout(resolve, wait));
+    // Between passes, look for a waiting guest every 5 seconds, so that alert is not held up to 30.
+    const nextPassAt = Date.now() + Math.max(1000, SYNC_EVERY_MS - (Date.now() - startedAt));
+    while (!stopping && Date.now() < nextPassAt) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(GUEST_ALERTS_EVERY_MS, Math.max(0, nextPassAt - Date.now()))));
+      if (Date.now() < nextPassAt) await sendGuestAlerts().catch((err) => console.error("guest alerts failed:", reason(err)));
+    }
   }
   await db.end();
 }

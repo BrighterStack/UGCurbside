@@ -148,11 +148,18 @@ test("check-in, tablet and take-out", { skip }, async () => {
   let alerts = await due();
   assert.deepEqual(alerts.map((r: { kind: string }) => r.kind), ["guest_waiting_after_ready"], "the tablet was just seen");
   assert.deepEqual([alerts[0].slug, alerts[0].order_number, alerts[0].minutes], ["bun", "2", 4]);
-  assert.deepEqual(Object.keys(alerts[0]).sort(), ["arrival_id", "kind", "minutes", "name", "order_number", "slug"]);
-  await owner.query("UPDATE devices SET last_seen_at = now() - interval '5 minutes'");
+  assert.deepEqual(Object.keys(alerts[0]).sort(), ["arrival_id", "kind", "minutes", "name", "order_number", "repeat", "slug"]);
+  assert.equal(alerts[0].repeat, 0);
+  await owner.query("UPDATE devices SET last_seen_at = now() - interval '30 seconds'");
   assert.deepEqual((await due()).map((r: { kind: string }) => r.kind).sort(), ["guest_waiting_after_ready", "guest_waiting_no_tablet"]);
   for (const r of await due()) await worker.query("SELECT worker_guest_alert_sent($1, $2)", [r.arrival_id, r.kind]);
-  assert.equal((await due()).length, 0, "each is sent once per arrival");
+  assert.equal((await due()).length, 0, "nothing more for 5 minutes");
+  // A reminder every 5 minutes while the guest still waits, each numbered; none once the cap is reached.
+  await owner.query("UPDATE arrivals SET alerted_no_tablet_at = now() - interval '6 minutes', alerted_after_ready_at = now() - interval '6 minutes'");
+  alerts = await due();
+  assert.deepEqual(alerts.map((r: { kind: string; repeat: number }) => [r.kind, r.repeat]).sort(), [["guest_waiting_after_ready", 1], ["guest_waiting_no_tablet", 1]]);
+  await owner.query("UPDATE arrivals SET alerts_no_tablet = 7, alerts_after_ready = 7");
+  assert.equal((await due()).length, 0, "no more than 6 reminders");
   await assert.rejects(web.query("SELECT * FROM worker_guest_alerts()"), /permission denied/);
   assert.equal((await web.query("SELECT web_tablet_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, true);
   assert.equal((await board("tok-bun")).arrivals.length, 0);

@@ -76,4 +76,7 @@ test("a guest-waiting alert has a fixed id per arrival, names the restaurant and
   const b = guestAlert({ arrival_id: 12, kind: "guest_waiting_no_tablet", slug: "bao", name: "Bao", order_number: "9", minutes: 1 });
   assert.equal(b.id, "curbside-guest_waiting_no_tablet-12");
   assert.match(b.title, /Bao.*#9.*tablet is not on/);
+  const r = guestAlert({ arrival_id: 12, kind: "guest_waiting_no_tablet", slug: "bao", name: "Bao", order_number: "9", minutes: 10, repeat: 2 });
+  assert.equal(r.id, "curbside-guest_waiting_no_tablet-12-r2", "each reminder is its own alert");
+  assert.match(r.title, /still waiting, 10 min/);
 });
