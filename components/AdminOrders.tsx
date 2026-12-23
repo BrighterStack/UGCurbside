@@ -108,7 +108,7 @@ export default function AdminOrders({ admin }: { admin: string }) {
             {arrived.length === 0 ? <p className="meta">No guest has checked in yet today.</p> : (
               <div className="scroll">
                 <table>
-                  <thead><tr><th>Order</th><th>Status</th><th>Due</th><th>Arrived</th><th>Car</th><th>Wait</th><th>Handoff</th></tr></thead>
+                  <thead><tr><th>Order</th><th>Status</th><th>Due</th><th>Ready</th><th>Arrived</th><th>Car</th><th>Wait</th><th>Handoff</th></tr></thead>
                   <tbody>
                     {arrived.map((o) => {
                       const s = stage(o);
@@ -118,6 +118,7 @@ export default function AdminOrders({ admin }: { admin: string }) {
                           <td><strong>#{o.number}</strong></td>
                           <td><span className={`pill ${s.tone}`}>{s.label}</span>{s.tone === "wait" && !o.seenAt && <span className="meta"> not yet tapped</span>}</td>
                           <td>{time(o.expectedAt)}</td>
+                          <td>{time(o.readyAt)}</td>
                           <td>{time(o.checkedInAt)}</td>
                           <td>{o.car ?? ""}</td>
                           <td>{wait === null ? "" : `${mins(wait)}${o.takenOutAt ? "" : " so far"}`}</td>
