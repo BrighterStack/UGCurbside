@@ -255,8 +255,9 @@ export default function Tablet() {
               </div>
               <p className="spot">{a.car}</p>
               <p className="wait">{minutes === 0 ? "Just arrived" : `Waiting ${minutes} min`}</p>
-              <button className="button" onClick={(e) => { e.stopPropagation(); act("take-out", a.id); }}>
-                {a.voided ? "Clear" : "Taking it out"}
+              {/* Not before the order is ready. If Toast has stopped updating, "ready" can't be trusted, so the button stays usable. */}
+              <button className="button" disabled={!a.ready && !a.voided && !syncStale} onClick={(e) => { e.stopPropagation(); act("take-out", a.id); }}>
+                {a.voided ? "Clear" : a.ready || syncStale ? "Taking it out" : "Wait until it’s ready"}
               </button>
             </article>
           );

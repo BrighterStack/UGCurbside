@@ -126,6 +126,10 @@ test("check-in, tablet and take-out", { skip }, async () => {
   assert.equal((await board("tok-bao")).arrivals.length, 0, "a tablet sees only its own restaurant");
   assert.equal(await board("wrong"), null);
 
+  // Not before it is ready.
+  assert.equal((await web.query("SELECT web_tablet_take_out('tok-bun', $1) AS ok", [b.arrivals[0].id])).rows[0].ok, false, "not ready yet");
+  assert.equal((await board("tok-bun")).arrivals.length, 1);
+
   // Expo bumps the order in Toast.
   await writeOrders(owner, 1, today, [toastOrder(2, { checks: [{ customer: { phone: "5550001002" }, selections: [{ fulfillmentStatus: "READY" }] }] })]);
   b = await board("tok-bun");
@@ -225,7 +229,12 @@ test("with the phone check off, the order number alone matches, on one link for 
   // Picked up in the restaurant's own records only (taken out), whatever Toast says.
   await web.query("SELECT web_check_in($1, '3', 'Blue Kia')", [found.order_token]);
   const id = (await board("tok-bun")).arrivals.find((a: { orderNumber: string }) => a.orderNumber === "40").id;
-  await web.query("SELECT web_tablet_take_out('tok-bun', $1)", [id]);
+  // Not ready, but orders have stopped updating from Toast: "ready" can't be trusted, so staff are not locked out.
+  assert.equal((await web.query("SELECT web_tablet_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, false, "not ready");
+  const synced = (await owner.query("SELECT last_sync_at FROM worker_status WHERE location_id = 1")).rows[0].last_sync_at;
+  await owner.query("UPDATE worker_status SET last_sync_at = now() - interval '5 minutes' WHERE location_id = 1");
+  assert.equal((await web.query("SELECT web_tablet_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, true, "allowed while Toast is not updating");
+  await owner.query("UPDATE worker_status SET last_sync_at = $1 WHERE location_id = 1", [synced]);
   assert.equal((await match(null, "40", null, "ip-two")).result, "not_found");
 });
 
