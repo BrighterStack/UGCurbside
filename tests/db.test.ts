@@ -142,6 +142,20 @@ test("check-in, tablet and take-out", { skip }, async () => {
   assert.equal((await board("tok-bun")).arrivals.length, 0);
   assert.equal((await web.query("SELECT web_tablet_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, true, "a second tap is harmless");
 
+  // Undo: back on the board, ready again, and no handoff kept. Another restaurant's tablet cannot.
+  assert.equal((await board("tok-bun")).recent.length, 1, "just taken out is listed for undo");
+  assert.equal((await web.query("SELECT web_tablet_undo_take_out('tok-bao', $1) AS ok", [id])).rows[0].ok, false);
+  assert.equal((await web.query("SELECT web_tablet_undo_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, true);
+  b = await board("tok-bun");
+  assert.deepEqual([b.arrivals.length, b.arrivals[0].ready, b.recent.length], [1, true, 0]);
+  assert.equal((await owner.query("SELECT count(*)::int AS n FROM handoffs")).rows[0].n, 0, "an undone tap leaves no handoff");
+  assert.equal((await web.query("SELECT web_tablet_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, true);
+
+  // Held back while it can still be undone.
+  assert.equal((await worker.query("SELECT * FROM worker_handoffs_pending()")).rows.length, 0, "not sent inside the undo window");
+  await owner.query("UPDATE arrivals SET taken_out_at = taken_out_at - interval '7 minutes' WHERE id = $1", [id]);
+  await owner.query("UPDATE handoffs SET taken_out_at = taken_out_at - interval '7 minutes'");
+  assert.equal((await web.query("SELECT web_tablet_undo_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, false, "too late to undo");
   const pending = (await worker.query("SELECT * FROM worker_handoffs_pending()")).rows;
   assert.equal(pending.length, 1, "one handoff, even after a second tap");
   const h = pending[0];

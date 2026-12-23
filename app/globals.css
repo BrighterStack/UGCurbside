@@ -290,6 +290,14 @@ a { color: inherit; }
 .tablet .card .button { min-height: 76px; padding: 22px; background: #111; color: #fff; font-size: 1.6rem; }
 .tablet .empty { grid-column: 1 / -1; padding: 90px 0; font-size: 2.25rem; font-weight: 700; text-align: center; color: #8d8d92; }
 .tablet .empty span { display: block; margin-top: 8px; font-size: 1.2rem; font-weight: 400; }
+.tablet .recent { margin-top: 28px; padding-top: 16px; border-top: 2px solid #3a3a3f; }
+.tablet .recent h2 { margin: 0 0 10px; font-size: 1.1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #8d8d92; }
+.tablet .recent .row { display: flex; align-items: center; gap: 16px; padding: 10px 0; font-size: 1.3rem; }
+.tablet .recent .number { font-weight: 800; min-width: 5ch; }
+.tablet .recent .car { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tablet .recent .ago { color: #8d8d92; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tablet .recent .undo { min-height: 56px; padding: 10px 26px; border: 2px solid currentColor; border-radius: 14px; background: transparent; color: inherit; font-size: 1.2rem; font-weight: 700; cursor: pointer; }
+.tablet .recent .hint { margin: 8px 0 0; font-size: 1rem; color: #8d8d92; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

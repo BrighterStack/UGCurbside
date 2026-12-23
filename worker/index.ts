@@ -62,6 +62,7 @@ async function main() {
   let toastProblem: string | null = null; // why Toast cannot be used at all, if it cannot
   let lastLoginCheckAt = 0;
   let lastCleanupAt = 0;
+  let lastHandoffsSent: string | null = null;
   let said = "";
   let stopping = false;
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => { stopping = true; });
@@ -157,7 +158,10 @@ async function main() {
       if (settings.data) {
         const result = await sendHandoffs(db, settings.data);
         if (result.sent) console.log(`sent ${result.sent} handoff time(s) to BunOS`);
-        if (result.sent || result.problem) await report("bunos:data", !result.problem, result.problem ?? `Sent ${result.sent} handoff time(s)`);
+        // Reported every pass, also when there was nothing to send: a report that goes quiet reads
+        // as "the worker has stopped" on the settings page.
+        if (result.sent) lastHandoffsSent = `Last sent ${result.sent} handoff time(s) at ${new Date().toISOString().slice(11, 16)} UTC`;
+        await report("bunos:data", !result.problem, result.problem ?? lastHandoffsSent ?? "Nothing waiting to send");
       }
       if (Date.now() - lastCleanupAt > CLEANUP_EVERY_MS) {
         await db.query("SELECT nightly_cleanup()");

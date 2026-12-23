@@ -18,7 +18,8 @@ declare global {
 }
 
 const POLL_MS = 10_000;
-const DONE: GuestState[] = ["on_its_way", "cancelled"];
+// "On its way" is still watched: staff can undo it, and the page clears itself 10 minutes later.
+const DONE: GuestState[] = ["cancelled"];
 const STEPS = ["Checked in", "Being prepared", "Ready", "On its way"];
 const STEP_OF: Record<GuestState, number> = { matched: 0, preparing: 1, late: 1, ready: 2, on_its_way: 4, cancelled: 0 };
 
@@ -278,7 +279,7 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
         <form onSubmit={findOrder}>
           <p className="lead">Let us know you&apos;re here and we&apos;ll bring your order out to your car.</p>
           <label>
-            Order number
+            Order Number
             <input inputMode="numeric" autoComplete="off" required maxLength={12} value={orderNumber}
               onChange={(e) => setOrderNumber(e.target.value)} placeholder="From your text" />
           </label>
@@ -337,7 +338,7 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
           )}
           {status.state !== "cancelled" && status.state !== "on_its_way" && (
             <>
-              <p className="big">We know you&apos;re here</p>
+              <p className="big">{status.state === "ready" ? "Your order is ready" : "We know you’re here"}</p>
               <p className="where"><span>{status.car}</span></p>
               <Progress state={status.state} />
               {status.state === "preparing" && (
@@ -346,7 +347,7 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
               {status.state === "late" && (
                 <p>Taking a little longer than expected. We haven&apos;t forgotten you, and it&apos;ll be out as soon as it&apos;s ready.</p>
               )}
-              {status.state === "ready" && <p className="notice good">Your order is ready, and we&apos;re bringing it out now.</p>}
+              {status.state === "ready" && <p className="notice good">We&apos;re bringing it out to your car now. No need to come inside.</p>}
               {status.stale && !down && (
                 <p className="small">Updates are running slow right now. If you&apos;ve been waiting a while, call us at {callUs}.</p>
               )}
@@ -359,11 +360,11 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
         </section>
       )}
 
-      <footer>
-        {brand
-          ? <>{brand.name}{phone && <> · {callUs}</>}</>
-          : brands.map((b) => <span key={b.slug}>{b.name}{b.phone && <> · <a href={`tel:${b.phone.replace(/[^\d+]/g, "")}`}>{b.phone}</a></>}</span>)}
-      </footer>
+      {/* A restaurant's own page already gives its number in the card. The one shared link has no
+          single number to give there, so it lists them here. */}
+      {!brand && <footer>
+        {brands.map((b) => <span key={b.slug}>{b.name}{b.phone && <> · <a href={`tel:${b.phone.replace(/[^\d+]/g, "")}`}>{b.phone}</a></>}</span>)}
+      </footer>}
     </main>
   );
 }

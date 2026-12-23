@@ -11,7 +11,9 @@ type Arrival = {
   ready: boolean;
   voided: boolean;
 };
-type Board = { location: { slug: string; name: string }; serverTime: string; lastSyncAt: string | null; arrivals: Arrival[] };
+/** Taken out in the last 5 minutes: can still be undone. */
+type Recent = { id: number; orderNumber: string; car: string; takenOutAt: string };
+type Board = { location: { slug: string; name: string }; serverTime: string; lastSyncAt: string | null; arrivals: Arrival[]; recent?: Recent[] };
 type Mode = "loading" | "unpaired" | "idle" | "running";
 
 const POLL_MS = 3000;
@@ -137,12 +139,13 @@ export default function Tablet() {
     setTimeout(() => beep([880, 1175]), 50);
   }
 
-  async function act(path: "ack" | "take-out", id: number) {
+  async function act(path: "ack" | "take-out" | "undo", id: number) {
     setBoard((current) => current && {
       ...current,
       arrivals: path === "ack"
         ? current.arrivals.map((a) => (a.id === id ? { ...a, acknowledged: true } : a))
         : current.arrivals.filter((a) => a.id !== id),
+      recent: path === "undo" ? current.recent?.filter((r) => r.id !== id) : current.recent,
     });
     try {
       const res = await fetch(`/api/tablet/${path}`, {
@@ -262,6 +265,24 @@ export default function Tablet() {
           <p className="empty">No one waiting<span>Guests appear here when they arrive. It chimes when their order is ready.</span></p>
         )}
       </div>
+
+      {!signedOut && board && (board.recent?.length ?? 0) > 0 && (
+        <section className="recent" aria-label="Just taken out">
+          <h2>Just taken out</h2>
+          {board.recent!.map((r) => {
+            const ago = Math.max(0, Math.floor((now - new Date(r.takenOutAt).getTime()) / 60_000));
+            return (
+              <div key={r.id} className="row">
+                <span className="number">#{r.orderNumber}</span>
+                <span className="car">{r.car}</span>
+                <span className="ago">{ago === 0 ? "just now" : `${ago} min ago`}</span>
+                <button className="undo" onClick={() => act("undo", r.id)}>Undo</button>
+              </div>
+            );
+          })}
+          <p className="hint">Tapped the wrong one? Undo puts the guest back on the board. It goes away after 5 minutes.</p>
+        </section>
+      )}
     </main>
   );
 }
