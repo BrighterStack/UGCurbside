@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 type GuestState = "matched" | "preparing" | "late" | "ready" | "on_its_way" | "cancelled";
 type Status = {
   state: GuestState; slug: string; orderNumber: string; car: string | null; stale: boolean;
-  preparing: boolean; tooEarly: boolean; checkInFrom: string | null;
+  preparing: boolean; tooEarly: boolean; checkInFrom: string | null; unpaid: boolean;
 };
 type Step = "loading" | "find" | "arrive" | "status";
 export type Brand = { slug: string; name: string; phone: string | null; accent: string; ink: string; logo: string | null };
@@ -321,7 +321,17 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
         </form>
       )}
 
-      {step === "arrive" && status && status.tooEarly && (
+      {step === "arrive" && status && status.unpaid && (
+        <section aria-live="polite">
+          <p className="big">Please pay first</p>
+          <p>
+            This order hasn&apos;t been paid yet. Call us at {callUs} to pay, and this page will let you check in as soon as it goes through.
+          </p>
+          <button type="button" className="link" onClick={startOver}>Not your order?</button>
+        </section>
+      )}
+
+      {step === "arrive" && status && !status.unpaid && status.tooEarly && (
         <section aria-live="polite">
           <p className="big">Too early</p>
           <p>
@@ -332,7 +342,7 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
         </section>
       )}
 
-      {step === "arrive" && status && !status.tooEarly && (
+      {step === "arrive" && status && !status.unpaid && !status.tooEarly && (
         <form onSubmit={checkIn}>
           <p className="lead">Found it. Tell us what you&apos;re driving and we&apos;ll bring it out.</p>
           <label>

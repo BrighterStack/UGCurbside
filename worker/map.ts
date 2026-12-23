@@ -29,6 +29,9 @@ export type ToastOrder = {
     voided?: boolean | null;
     deleted?: boolean | null;
     customer?: { phone?: string | null } | null;
+    /** OPEN until the check is paid; then PAID or CLOSED. */
+    paymentStatus?: string | null;
+    totalAmount?: number | null;
     selections?: Array<{
       voided?: boolean | null;
       fulfillmentStatus?: string | null;
@@ -44,6 +47,8 @@ export type OrderRow = {
   car: string | null;
   expectedPickupAt: string | null;
   status: "preparing" | "ready" | "voided";
+  /** False only when Toast says a check with something owing on it is still open. Never an amount. */
+  paid: boolean;
 };
 
 /**
@@ -91,5 +96,7 @@ export function mapOrder(order: ToastOrder, leftOut: ReadonlySet<string> = new S
     car: car || null,
     expectedPickupAt: promised ? new Date(Date.parse(promised.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"))).toISOString() : null,
     status,
+    // A check with nothing on it (a comp, or one not rung in yet) has nothing to pay.
+    paid: !checks.some((c) => c.paymentStatus === "OPEN" && c.totalAmount !== 0),
   };
 }

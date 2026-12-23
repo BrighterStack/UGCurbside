@@ -20,7 +20,18 @@ test("keeps only the curbside fields", () => {
     car: "Blue Honda Civic",
     expectedPickupAt: "2026-12-21T18:30:00.000Z",
     status: "preparing",
+    paid: true,
   });
+});
+
+test("an order is unpaid only while Toast has an open check with something owing", () => {
+  const check = base.checks![0];
+  assert.equal(mapOrder({ ...base, checks: [{ ...check, paymentStatus: "OPEN", totalAmount: 12.5 }] })?.paid, false);
+  assert.equal(mapOrder({ ...base, checks: [{ ...check, paymentStatus: "PAID", totalAmount: 12.5 }] })?.paid, true);
+  assert.equal(mapOrder({ ...base, checks: [{ ...check, paymentStatus: "CLOSED", totalAmount: 12.5 }] })?.paid, true);
+  assert.equal(mapOrder({ ...base, checks: [{ ...check, paymentStatus: "OPEN", totalAmount: 0 }] })?.paid, true, "nothing owing");
+  assert.equal(mapOrder({ ...base, checks: [{ ...check, paymentStatus: "OPEN", totalAmount: 9, voided: true }, { ...check, paymentStatus: "PAID" }] })?.paid, true, "a voided check does not count");
+  assert.equal(Object.keys(mapOrder({ ...base, checks: [{ ...check, paymentStatus: "OPEN", totalAmount: 12.5 }] })!).some((k) => /amount|total/i.test(k)), false, "no amount is kept");
 });
 
 test("every order can be picked up curbside, except delivery and dine-in", () => {

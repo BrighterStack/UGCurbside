@@ -257,6 +257,30 @@ test("with the phone check off, the order number alone matches, on one link for 
   assert.equal((await match(null, "40", null, "ip-two")).result, "not_found");
 });
 
+test("an unpaid order cannot be checked in until Toast shows it paid", { skip }, async () => {
+  const unpaid = { checks: [{ paymentStatus: "OPEN", totalAmount: 20, selections: [{ fulfillmentStatus: "SENT" }] }] };
+  await writeOrders(worker, 1, today, [toastOrder(60, unpaid)]);
+  await owner.query("UPDATE worker_status SET last_sync_at = now() WHERE location_id = 1");
+  const { order_token } = await match(null, "60", null, "ip-pay");
+  const status = async () => (await web.query("SELECT * FROM web_order_status($1)", [order_token])).rows[0];
+  const checkIn = async () => (await web.query("SELECT web_check_in($1, '', 'Red Jeep') AS ok", [order_token])).rows[0].ok;
+  assert.equal((await status()).paid, false);
+  assert.equal(await checkIn(), false, "not paid: no check-in");
+  assert.equal((await owner.query("SELECT count(*)::int n FROM arrivals a JOIN orders o ON o.id = a.order_id WHERE o.order_number = '60'")).rows[0].n, 0);
+
+  // No exception when Toast has not synced for a while.
+  await owner.query("UPDATE worker_status SET last_sync_at = now() - interval '5 minutes' WHERE location_id = 1");
+  assert.equal(await checkIn(), false);
+  await owner.query("UPDATE worker_status SET last_sync_at = now() WHERE location_id = 1");
+
+  // Paid in Toast: the next sync opens check-in.
+  await writeOrders(worker, 1, today, [toastOrder(60, { checks: [{ paymentStatus: "PAID", totalAmount: 20, selections: [{ fulfillmentStatus: "SENT" }] }] })]);
+  await owner.query("UPDATE worker_status SET last_sync_at = now() WHERE location_id = 1");
+  assert.equal((await status()).paid, true);
+  assert.equal(await checkIn(), true);
+  await owner.query("DELETE FROM arrivals WHERE order_id IN (SELECT id FROM orders WHERE order_number IN ('60'))");
+});
+
 test("the admin orders page lists today's orders and arrivals, and nothing personal", { skip }, async () => {
   const page = (await web.query("SELECT web_admin_orders() AS o")).rows[0].o;
   const bun = page.locations.find((l: { slug: string }) => l.slug === "bun");

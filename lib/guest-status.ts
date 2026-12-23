@@ -20,6 +20,8 @@ export type GuestStatus = {
   tooEarly: boolean;
   /** When check-in opens, if it is too early. */
   checkInFrom: string | null;
+  /** Not checked in, and Toast says the order has not been paid: check-in waits until it is. */
+  unpaid: boolean;
 };
 
 const LATE_AFTER_MS = 10 * 60_000;
@@ -53,14 +55,17 @@ export async function guestStatus(orderToken: string): Promise<GuestStatus | nul
   const due = row.expected_pickup_at ? new Date(row.expected_pickup_at).getTime() : null;
   const tooEarly = state === "matched" && due !== null && Date.now() < due - CHECK_IN_BEFORE_MS;
 
+  const stale = !row.last_sync_at || Date.now() - new Date(row.last_sync_at).getTime() > STALE_AFTER_MS;
+
   return {
     state,
+    unpaid: state === "matched" && row.paid === false,
     preparing: state !== "cancelled" && (state !== "matched" || due === null || Date.now() >= due - PREPARING_BEFORE_MS),
     tooEarly,
     checkInFrom: tooEarly ? new Date(due! - CHECK_IN_BEFORE_MS).toISOString() : null,
     slug: row.slug,
     orderNumber: row.order_number,
     car: row.car ?? row.order_car,
-    stale: !row.last_sync_at || Date.now() - new Date(row.last_sync_at).getTime() > STALE_AFTER_MS,
+    stale,
   };
 }

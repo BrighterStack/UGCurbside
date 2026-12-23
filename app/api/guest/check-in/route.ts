@@ -15,6 +15,8 @@ export async function POST(request: Request) {
     if (!orderToken || !before) {
       return NextResponse.json({ ok: false, reason: "session" }, { status: 401 });
     }
+    // Not paid yet: pay first. The page says so and gives the phone number.
+    if (before.unpaid) return NextResponse.json({ ok: false, reason: "unpaid", status: before });
     // More than 10 minutes before the order is due: not yet. The page says so and gives the phone number.
     if (before.tooEarly) return NextResponse.json({ ok: false, reason: "early", status: before });
     if (!car) return NextResponse.json({ ok: false, reason: "invalid" }, { status: 400 });
