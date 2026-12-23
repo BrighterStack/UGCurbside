@@ -11,9 +11,12 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => null);
     const car = typeof body?.car === "string" ? cleanCar(body.car) : "";
     const orderToken = readGuest((await cookies()).get(GUEST_COOKIE)?.value);
-    if (!orderToken || !(await guestStatus(orderToken))) {
+    const before = orderToken ? await guestStatus(orderToken) : null;
+    if (!orderToken || !before) {
       return NextResponse.json({ ok: false, reason: "session" }, { status: 401 });
     }
+    // More than 10 minutes before the order is due: not yet. The page says so and gives the phone number.
+    if (before.tooEarly) return NextResponse.json({ ok: false, reason: "early", status: before });
     if (!car) return NextResponse.json({ ok: false, reason: "invalid" }, { status: 400 });
 
     // Spot numbers are no longer asked for; the column stays, empty.

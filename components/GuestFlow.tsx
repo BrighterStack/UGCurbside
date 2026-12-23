@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type GuestState = "matched" | "preparing" | "late" | "ready" | "on_its_way" | "cancelled";
-type Status = { state: GuestState; slug: string; orderNumber: string; car: string | null; stale: boolean };
+type Status = {
+  state: GuestState; slug: string; orderNumber: string; car: string | null; stale: boolean;
+  preparing: boolean; tooEarly: boolean; checkInFrom: string | null;
+};
 type Step = "loading" | "find" | "arrive" | "status";
 export type Brand = { slug: string; name: string; phone: string | null; accent: string; ink: string; logo: string | null };
 
@@ -20,8 +23,16 @@ declare global {
 const POLL_MS = 10_000;
 // "On its way" is still watched: staff can undo it, and the page clears itself 10 minutes later.
 const DONE: GuestState[] = ["cancelled"];
-const STEPS = ["Checked in", "Being prepared", "Ready", "On its way"];
-const STEP_OF: Record<GuestState, number> = { matched: 0, preparing: 1, late: 1, ready: 2, on_its_way: 4, cancelled: 0 };
+/** The four steps in order, and whether each is done. The first one not done is the current one. */
+function stepsOf(status: Status): { label: string; done: boolean }[] {
+  const s = status.state;
+  return [
+    { label: "Being prepared", done: status.preparing },
+    { label: "Checked in", done: s !== "matched" && s !== "cancelled" },
+    { label: "Ready", done: s === "ready" || s === "on_its_way" },
+    { label: "On its way", done: s === "on_its_way" },
+  ];
+}
 
 /** The restaurant's uploaded logo, or a drawn mark in its colour until one is uploaded. */
 export function BrandMark({ brand, size = 64 }: { brand: Brand; size?: number }) {
@@ -51,14 +62,15 @@ export function BrandMark({ brand, size = 64 }: { brand: Brand; size?: number })
   );
 }
 
-function Progress({ state }: { state: GuestState }) {
-  const current = STEP_OF[state];
+function Progress({ status }: { status: Status }) {
+  const steps = stepsOf(status);
+  const current = steps.findIndex((step) => !step.done);
   return (
     <ol className="steps" aria-label="Order progress">
-      {STEPS.map((label, i) => (
-        <li key={label} className={i < current ? "done" : i === current ? "now" : ""} aria-current={i === current ? "step" : undefined}>
-          <span className="dot" aria-hidden="true">{i < current ? "✓" : ""}</span>
-          {label}
+      {steps.map((step, i) => (
+        <li key={step.label} className={step.done ? "done" : i === current ? "now" : ""} aria-current={i === current ? "step" : undefined}>
+          <span className="dot" aria-hidden="true">{step.done ? "✓" : ""}</span>
+          {step.label}
         </li>
       ))}
     </ol>
@@ -127,7 +139,8 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
   }, [refresh, apply]);
 
   // While waiting: the page updates itself every ~10 seconds, and stops once the order is on its way.
-  const waiting = step === "status" && status !== null && !DONE.includes(status.state);
+  // Also before check-in: "Being prepared" turns green and check-in opens as the due time nears.
+  const waiting = (step === "status" || step === "arrive") && status !== null && !DONE.includes(status.state);
   useEffect(() => {
     if (!waiting) return;
     const update = async () => {
@@ -308,9 +321,22 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
         </form>
       )}
 
-      {step === "arrive" && status && (
+      {step === "arrive" && status && status.tooEarly && (
+        <section aria-live="polite">
+          <p className="big">Too early</p>
+          <Progress status={status} />
+          <p>
+            {status.checkInFrom && <>You can check in from {new Date(status.checkInFrom).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. </>}
+            Call us at {callUs} if you need help.
+          </p>
+          <button type="button" className="link" onClick={startOver}>Not your order?</button>
+        </section>
+      )}
+
+      {step === "arrive" && status && !status.tooEarly && (
         <form onSubmit={checkIn}>
           <p className="lead">Found it. Tell us what you&apos;re driving and we&apos;ll bring it out.</p>
+          <Progress status={status} />
           <label>
             Your car
             <input required maxLength={80} value={car} onChange={(e) => setCar(e.target.value)} placeholder="Color and make, like Blue Honda" />
@@ -330,9 +356,9 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
           )}
           {status.state === "on_its_way" && (
             <>
-              <p className="big">On its way to your car.</p>
-              <Progress state={status.state} />
-              <p>Thanks for ordering with {brand?.name ?? "us"}. Enjoy!</p>
+              <p className="big">It&apos;s on its way out.</p>
+              <Progress status={status} />
+              <p>Thanks for choosing {brand?.name ?? "us"}. We hope you enjoy!</p>
               <button type="button" className="link" onClick={startOver}>Check in another order</button>
             </>
           )}
@@ -340,14 +366,14 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
             <>
               <p className="big">{status.state === "ready" ? "Your order is ready" : "We know you’re here"}</p>
               <p className="where"><span>{status.car}</span></p>
-              <Progress state={status.state} />
+              <Progress status={status} />
               {status.state === "preparing" && (
                 <p>Your order is being prepared. We&apos;ll bring it out to your car as soon as it&apos;s ready. No need to come inside.</p>
               )}
               {status.state === "late" && (
                 <p>Taking a little longer than expected. We haven&apos;t forgotten you, and it&apos;ll be out as soon as it&apos;s ready.</p>
               )}
-              {status.state === "ready" && <p className="notice good">We&apos;re bringing it out to your car now. No need to come inside.</p>}
+              {status.state === "ready" && <p className="notice good">We&apos;ll bring it out to your car shortly. No need to come inside.</p>}
               {status.stale && !down && (
                 <p className="small">Updates are running slow right now. If you&apos;ve been waiting a while, call us at {callUs}.</p>
               )}

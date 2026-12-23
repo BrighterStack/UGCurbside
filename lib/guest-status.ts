@@ -11,10 +11,21 @@ export type GuestStatus = {
   car: string | null;
   /** True when Toast has not synced for over 2 minutes, so the status may be behind. */
   stale: boolean;
+  /**
+   * The kitchen has started: from 15 minutes before the time the order is due. An order with no
+   * due time, or one due within 15 minutes of being placed, is started straight away.
+   */
+  preparing: boolean;
+  /** Not checked in, and more than 10 minutes before the order is due: check-in is not open yet. */
+  tooEarly: boolean;
+  /** When check-in opens, if it is too early. */
+  checkInFrom: string | null;
 };
 
 const LATE_AFTER_MS = 10 * 60_000;
 const STALE_AFTER_MS = 2 * 60_000;
+const PREPARING_BEFORE_MS = 15 * 60_000;
+const CHECK_IN_BEFORE_MS = 10 * 60_000;
 /** How long "On its way" stays on the guest's phone before the page goes back to the order form. */
 export const DONE_FOR_MS = 10 * 60_000;
 
@@ -39,8 +50,14 @@ export async function guestStatus(orderToken: string): Promise<GuestStatus | nul
   else if (row.expected_pickup_at && Date.now() > new Date(row.expected_pickup_at).getTime() + LATE_AFTER_MS) state = "late";
   else state = "preparing";
 
+  const due = row.expected_pickup_at ? new Date(row.expected_pickup_at).getTime() : null;
+  const tooEarly = state === "matched" && due !== null && Date.now() < due - CHECK_IN_BEFORE_MS;
+
   return {
     state,
+    preparing: state !== "cancelled" && (state !== "matched" || due === null || Date.now() >= due - PREPARING_BEFORE_MS),
+    tooEarly,
+    checkInFrom: tooEarly ? new Date(due! - CHECK_IN_BEFORE_MS).toISOString() : null,
     slug: row.slug,
     orderNumber: row.order_number,
     car: row.car ?? row.order_car,
