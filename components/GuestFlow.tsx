@@ -324,7 +324,6 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
       {step === "arrive" && status && status.tooEarly && (
         <section aria-live="polite">
           <p className="big">Too early</p>
-          <Progress status={status} />
           <p>
             {status.checkInFrom && <>You can check in from {new Date(status.checkInFrom).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. </>}
             Call us at {callUs} if you need help.
@@ -336,7 +335,6 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
       {step === "arrive" && status && !status.tooEarly && (
         <form onSubmit={checkIn}>
           <p className="lead">Found it. Tell us what you&apos;re driving and we&apos;ll bring it out.</p>
-          <Progress status={status} />
           <label>
             Your car
             <input required maxLength={80} value={car} onChange={(e) => setCar(e.target.value)} placeholder="Color and make, like Blue Honda" />
