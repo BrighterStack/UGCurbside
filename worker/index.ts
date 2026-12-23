@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { open } from "../lib/secret-box";
-import { type Alert, type AlertTarget, AlertTracker, sendAlert } from "./alerts";
+import { type Alert, type AlertTarget, AlertTracker, type GuestAlertRow, guestAlert, sendAlert } from "./alerts";
 import { sendHandoffs } from "./handoffs";
 import { ToastClient } from "./toast";
 import { writeOrders } from "./sync";
@@ -112,7 +112,7 @@ async function main() {
 
       if ((await db.query("SELECT worker_take_alert_test() AS asked")).rows[0].asked) {
         await deliver(settings.alerts, {
-          id: randomUUID(), type: "test", slug: "test", name: "Test", title: "Test alert from Curbside. Nothing is wrong.",
+          id: randomUUID(), type: "test", slug: null, name: null, title: "Test alert from Curbside. Nothing is wrong.",
           detail: "An admin pressed Send a test alert.", createdAt: new Date().toISOString(),
         });
       }
@@ -153,6 +153,18 @@ async function main() {
         await report(`toast:${location.slug}`, !problem, problem ?? "Orders pulled");
         const alert = tracker.observe(location.slug, location.name, !problem, problem ?? "");
         if (alert) await deliver(settings.alerts, alert);
+      }
+      // A guest waiting with no tablet on, or waiting over 4 minutes with the order ready. Marked
+      // sent only when BunOS took it, so one it refused is tried again while the guest still waits.
+      if (settings.alerts) {
+        const { rows: due } = await db.query<GuestAlertRow>("SELECT * FROM worker_guest_alerts()");
+        for (const row of due) {
+          const result = await sendAlert(settings.alerts, guestAlert(row));
+          console.log(`alert ${result.detail}`);
+          await report("alert", result.ok, result.detail);
+          if (!result.ok) break;
+          await db.query("SELECT worker_guest_alert_sent($1, $2)", [row.arrival_id, row.kind]);
+        }
       }
       // Handoff times go to BunOS as they happen; anything unsent waits (up to 7 days) and is retried.
       if (settings.data) {

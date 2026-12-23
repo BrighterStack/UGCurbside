@@ -67,3 +67,13 @@ test("alerts are posted to BunOS with the key, and a refusal is reported without
     server.close();
   }
 });
+
+test("a guest-waiting alert has a fixed id per arrival, names the restaurant and order number, and nothing personal", async () => {
+  const { guestAlert } = await import("../worker/alerts");
+  const a = guestAlert({ arrival_id: 12, kind: "guest_waiting_after_ready", slug: "bun", name: "Bun Burger", order_number: "107", minutes: 5 }, Date.parse("2026-12-23T18:00:00Z"));
+  assert.deepEqual([a.id, a.type, a.slug, a.createdAt], ["curbside-guest_waiting_after_ready-12", "guest_waiting_after_ready", "bun", "2026-12-23T18:00:00.000Z"]);
+  assert.match(a.title, /Bun Burger.*#107.*5 min/);
+  const b = guestAlert({ arrival_id: 12, kind: "guest_waiting_no_tablet", slug: "bao", name: "Bao", order_number: "9", minutes: 1 });
+  assert.equal(b.id, "curbside-guest_waiting_no_tablet-12");
+  assert.match(b.title, /Bao.*#9.*tablet is not on/);
+});

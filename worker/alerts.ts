@@ -1,11 +1,41 @@
-// Decides when to raise an alert that orders cannot be pulled from Toast, and sends it to BunOS,
-// which delivers the message (WhatsApp). No order data is ever in an alert.
+// Decides when to raise an alert and sends it to BunOS. Two kinds: orders cannot be pulled from
+// Toast (BunOS stores these), and a guest is waiting (BunOS notifies owners and managers). A guest
+// alert carries the order number and nothing else about the order or the guest.
 import { randomUUID } from "node:crypto";
 
 export const ALERT_AFTER_MS = 2 * 60_000; // the same 2 minutes after which the tablet turns red
 export const REMIND_EVERY_MS = 30 * 60_000;
 
-export type Alert = { id: string; type: "toast_sync_failed" | "toast_sync_recovered" | "test"; slug: string; name: string; title: string; detail: string; createdAt: string };
+export type Alert = {
+  id: string;
+  type: "toast_sync_failed" | "toast_sync_recovered" | "guest_waiting_no_tablet" | "guest_waiting_after_ready" | "test";
+  /** The restaurant, or null when the alert is about no one restaurant (a test). */
+  slug: string | null;
+  name: string | null;
+  title: string;
+  detail: string;
+  createdAt: string;
+};
+
+export type GuestAlertRow = { arrival_id: string | number; kind: "guest_waiting_no_tablet" | "guest_waiting_after_ready"; slug: string; name: string; order_number: string; minutes: number };
+
+/** The id is fixed per arrival and kind, so a retry after a failed send is never a second alert in BunOS. */
+export function guestAlert(row: GuestAlertRow, now: number = Date.now()): Alert {
+  const noTablet = row.kind === "guest_waiting_no_tablet";
+  return {
+    id: `curbside-${row.kind}-${row.arrival_id}`,
+    type: row.kind,
+    slug: row.slug,
+    name: row.name,
+    title: noTablet
+      ? `${row.name} curbside: a guest is waiting for order #${row.order_number} and the tablet is not on`
+      : `${row.name} curbside: order #${row.order_number} is ready and the guest has waited ${row.minutes} min`,
+    detail: noTablet
+      ? "A guest checked in for curbside pickup, but no tablet at the restaurant has the pickup screen open, so nobody there has been told."
+      : "The guest is here and the order is ready, but nobody has tapped Taking it out.",
+    createdAt: new Date(now).toISOString(),
+  };
+}
 type Watch = { failingSince: number | null; alertedAt: number | null };
 
 /**

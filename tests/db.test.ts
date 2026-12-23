@@ -142,6 +142,18 @@ test("check-in, tablet and take-out", { skip }, async () => {
   // The guest was here before the order was ready, so the handoff clock starts at "ready".
   await owner.query("UPDATE arrivals SET checked_in_at = now() - interval '10 minutes' WHERE id = $1", [id]);
   await owner.query("UPDATE orders SET ready_at = now() - interval '4 minutes' WHERE order_number = '2' AND location_id = 1");
+
+  // Alerts about a waiting guest: ready for over 4 minutes; and, once the tablet has gone quiet, no tablet on.
+  const due = async () => (await worker.query("SELECT * FROM worker_guest_alerts()")).rows;
+  let alerts = await due();
+  assert.deepEqual(alerts.map((r: { kind: string }) => r.kind), ["guest_waiting_after_ready"], "the tablet was just seen");
+  assert.deepEqual([alerts[0].slug, alerts[0].order_number, alerts[0].minutes], ["bun", "2", 4]);
+  assert.deepEqual(Object.keys(alerts[0]).sort(), ["arrival_id", "kind", "minutes", "name", "order_number", "slug"]);
+  await owner.query("UPDATE devices SET last_seen_at = now() - interval '5 minutes'");
+  assert.deepEqual((await due()).map((r: { kind: string }) => r.kind).sort(), ["guest_waiting_after_ready", "guest_waiting_no_tablet"]);
+  for (const r of await due()) await worker.query("SELECT worker_guest_alert_sent($1, $2)", [r.arrival_id, r.kind]);
+  assert.equal((await due()).length, 0, "each is sent once per arrival");
+  await assert.rejects(web.query("SELECT * FROM worker_guest_alerts()"), /permission denied/);
   assert.equal((await web.query("SELECT web_tablet_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, true);
   assert.equal((await board("tok-bun")).arrivals.length, 0);
   assert.equal((await web.query("SELECT web_tablet_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, true, "a second tap is harmless");
