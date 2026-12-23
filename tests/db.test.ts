@@ -158,8 +158,10 @@ test("check-in, tablet and take-out", { skip }, async () => {
   await owner.query("UPDATE arrivals SET alerted_no_tablet_at = now() - interval '6 minutes', alerted_after_ready_at = now() - interval '6 minutes'");
   alerts = await due();
   assert.deepEqual(alerts.map((r: { kind: string; repeat: number }) => [r.kind, r.repeat]).sort(), [["guest_waiting_after_ready", 1], ["guest_waiting_no_tablet", 1]]);
-  await owner.query("UPDATE arrivals SET alerts_no_tablet = 7, alerts_after_ready = 7");
-  assert.equal((await due()).length, 0, "no more than 6 reminders");
+  await owner.query("UPDATE arrivals SET alerts_no_tablet = 4, alerts_after_ready = 4");
+  assert.equal((await due()).length, 2, "the fifth is still sent");
+  await owner.query("UPDATE arrivals SET alerts_no_tablet = 5, alerts_after_ready = 5");
+  assert.equal((await due()).length, 0, "no more than 5 alerts each");
   await assert.rejects(web.query("SELECT * FROM worker_guest_alerts()"), /permission denied/);
   assert.equal((await web.query("SELECT web_tablet_take_out('tok-bun', $1) AS ok", [id])).rows[0].ok, true);
   assert.equal((await board("tok-bun")).arrivals.length, 0);
