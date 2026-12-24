@@ -245,6 +245,9 @@ a { color: inherit; }
 .tablet header .printer.on { border-color: #17703a; color: #7be0a0; }
 .tablet header .printnote { margin-right: 14px; padding: 6px 12px; border-radius: 10px; background: #17703a; color: #fff; font-size: 1rem; font-weight: 700; }
 .tablet header .printnote.bad { background: #ffd24a; color: #111; }
+.tablet.center { align-content: center; gap: 28px; justify-items: center; }
+.tablet .switch { padding: 14px 22px; border: 2px solid #5a5a60; border-radius: 14px; background: transparent; color: #c9c9cc; font: inherit; font-size: 1.1rem; font-weight: 600; cursor: pointer; }
+.tablet .pair .link { display: block; width: 100%; margin-top: 12px; color: #111; }
 .tablet .start {
   width: min(80vw, 560px);
   padding: 64px 24px;

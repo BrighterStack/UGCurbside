@@ -43,6 +43,8 @@ export default function Tablet() {
   const [staysAwake, setStaysAwake] = useState(true);
   const [code, setCode] = useState("");
   const [pairError, setPairError] = useState(false);
+  // Moving this tablet to another restaurant: the pairing form, over a tablet that is still paired.
+  const [switching, setSwitching] = useState(false);
   const [, setTick] = useState(0);
   const audio = useRef<AudioContext | null>(null);
   const lastOk = useRef(Date.now());
@@ -240,6 +242,10 @@ export default function Tablet() {
       });
       if (!res.ok) throw new Error("failed");
       setSignedOut(false);
+      setSwitching(false);
+      setCode("");
+      setBoard(null);
+      firstLoad.current = true;
       setMode("loading");
       load();
     } catch {
@@ -249,16 +255,21 @@ export default function Tablet() {
 
   if (mode === "loading") return <main className="tablet center"><p>Loading…</p></main>;
 
-  if (mode === "unpaired") {
+  if (mode === "unpaired" || switching) {
     return (
       <main className="tablet center">
         <form onSubmit={pair} className="pair">
-          <h1>Set up this tablet</h1>
-          <p>Enter the pairing code from the setup script.</p>
+          <h1>{switching ? "Switch restaurant" : "Set up this tablet"}</h1>
+          <p>
+            {switching
+              ? `This tablet is showing ${board?.location.name ?? "a restaurant"}. To move it, enter a pairing code for the other restaurant. A manager makes one in settings, under Tablets.`
+              : "Enter the pairing code from settings, under Tablets."}
+          </p>
           <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={12}
             autoCapitalize="characters" autoComplete="off" autoCorrect="off" spellCheck={false} aria-label="Pairing code" />
           {pairError && <p className="notice bad" role="alert">That code didn&apos;t work. Codes last 15 minutes and work once.</p>}
           <button className="button">Pair</button>
+          {switching && <button type="button" className="link" onClick={() => { setSwitching(false); setPairError(false); setCode(""); }}>Cancel</button>}
         </form>
       </main>
     );
@@ -271,6 +282,7 @@ export default function Tablet() {
           Tap to start
           <span>{board ? `${board.location.name} curbside` : "Curbside arrivals"}</span>
         </button>
+        {board && <button type="button" className="switch" onClick={() => setSwitching(true)}>Not {board.location.name}? Switch restaurant</button>}
       </main>
     );
   }
@@ -286,6 +298,7 @@ export default function Tablet() {
             title="Tap to print a test label. Hold to choose a different printer.">
             {hasPrinter ? "Label printer on" : "Set up label printer"}
           </button>
+          <button type="button" className="printer" onClick={() => setSwitching(true)}>Switch restaurant</button>
           {board && !signedOut ? `${board.arrivals.length} waiting` : ""}
           <time>{new Date(now).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
         </p>
