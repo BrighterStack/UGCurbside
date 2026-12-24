@@ -67,6 +67,7 @@ export default function Tablet() {
   /** One label. Never awaited by "Taking it out": a printer that is off only costs a short message. */
   const printLabel = useCallback(async (restaurant: string, orderNumber: string, car: string) => {
     try {
+      setPrintNote({ text: "Connecting to the printer…", bad: false });
       const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
       await sendLabel(buildLabelJob(drawPickupLabel({ restaurant, orderNumber, car, time })));
       setHasPrinter(true);

@@ -87,6 +87,7 @@ export const PRINTER_SERVICE_UUIDS = [
 const STORAGE_KEY = "curbside.labelPrinter";
 const CHUNK_BYTES = 20;
 const CONNECT_TIMEOUT_MS = 8000;
+const CONNECT_ATTEMPTS = 3;
 const WRITE_TIMEOUT_MS = 5000;
 
 interface RememberedPrinter {
@@ -248,9 +249,7 @@ class BlePrinter {
 
     if (this.characteristic && device.gatt.connected) return this.characteristic;
 
-    const server = device.gatt.connected
-      ? device.gatt
-      : await withTimeout(device.gatt.connect(), CONNECT_TIMEOUT_MS, "PRINTER OFF?");
+    const server = device.gatt.connected ? device.gatt : await connectWithRetry(device.gatt);
 
     const saved = readRememberedPrinter();
     let characteristic: BtCharacteristic | null = null;
@@ -280,6 +279,24 @@ class BlePrinter {
     this.characteristic = characteristic;
     return characteristic;
   }
+}
+
+/**
+ * Android's first connection to a Bluetooth LE device often fails for no reason and works on the
+ * next try, so a printer is only called off after three.
+ */
+async function connectWithRetry(gatt: BtServer): Promise<BtServer> {
+  let last: unknown;
+  for (let attempt = 0; attempt < CONNECT_ATTEMPTS; attempt++) {
+    try {
+      return await withTimeout(gatt.connect(), CONNECT_TIMEOUT_MS, "PRINTER OFF?");
+    } catch (error) {
+      last = error;
+      try { gatt.disconnect(); } catch { /* not connected */ }
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    }
+  }
+  throw last;
 }
 
 /**
