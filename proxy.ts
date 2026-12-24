@@ -15,6 +15,10 @@ function restaurantFor(request: NextRequest): string | null {
   return RESTAURANT_DOMAINS[host] ?? null;
 }
 
+function domainOf(slug: string): string {
+  return Object.keys(RESTAURANT_DOMAINS).find((domain) => RESTAURANT_DOMAINS[domain] === slug)!;
+}
+
 // Strict Content-Security-Policy with a per-request nonce. The only outside origin is Cloudflare Turnstile.
 export function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
@@ -49,8 +53,9 @@ export function proxy(request: NextRequest) {
     response = new NextResponse("Not found", { status: 404 });
   } else {
     // Any other page on a restaurant's domain (another restaurant's link, a mistyped path) goes to its front page.
-    // A relative address, so it stays on whichever domain the guest used.
-    response = new NextResponse(null, { status: 307, headers: { Location: "/" } });
+    // Built from the restaurant's own name, never from the request: Next refuses a relative address
+    // here, and behind the proxy the request's own address is the server's internal one.
+    response = NextResponse.redirect(`https://${domainOf(slug)}/`, 307);
   }
   response.headers.set("Content-Security-Policy", csp);
   return response;
