@@ -96,6 +96,10 @@ export default function Tablet() {
   const now = Date.now() + clockOffset.current;
   const syncStale = !!board && (!board.lastSyncAt || now - new Date(board.lastSyncAt).getTime() > SYNC_STALE_AFTER_MS);
   const problem = signedOut ? "signedout" : unreachable ? "server" : syncStale ? "sync" : null;
+  // Orders staff can act on (ready, or cancelled) come first; within each group the longest wait leads,
+  // which is the order the server sends.
+  const actionable = (a: Arrival) => a.ready || a.voided;
+  const waiting = [...(board?.arrivals ?? [])].sort((a, b) => Number(actionable(b)) - Number(actionable(a)));
   const ringing = mode === "running" && !!board?.arrivals.some(needsAlert);
 
   // The chime repeats until someone taps the card. A failure sounds too: a silent tablet is worse than paper.
@@ -244,8 +248,9 @@ export default function Tablet() {
         </div>
       )}
 
-      <div className="cards">
-        {!signedOut && board?.arrivals.map((a) => {
+      {/* More than six waiting: smaller cards, so the whole lot fits on one screen. */}
+      <div className={`cards${waiting.length > 6 ? " busy" : ""}`}>
+        {!signedOut && waiting.map((a) => {
           const minutes = Math.max(0, Math.floor((now - new Date(a.checkedInAt).getTime()) / 60_000));
           return (
             <article key={a.id} className={`card${needsAlert(a) ? " ringing" : ""}${!a.ready && !a.voided ? " preparing" : ""}${minutes >= 10 ? " overdue" : minutes >= 5 ? " slow" : ""}`} onClick={() => needsAlert(a) && act("ack", a.id)}>
