@@ -241,6 +241,10 @@ a { color: inherit; }
 .tablet header h1 { margin: 0; font-size: 1.6rem; letter-spacing: -0.01em; }
 .tablet header p { margin: 0; font-size: 1.3rem; color: #c9c9cc; }
 .tablet header time { margin-left: 18px; font-variant-numeric: tabular-nums; color: #fff; }
+.tablet header .printer { margin-right: 18px; padding: 8px 16px; border: 2px solid #5a5a60; border-radius: 12px; background: transparent; color: #c9c9cc; font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer; touch-action: none; }
+.tablet header .printer.on { border-color: #17703a; color: #7be0a0; }
+.tablet header .printnote { margin-right: 14px; padding: 6px 12px; border-radius: 10px; background: #17703a; color: #fff; font-size: 1rem; font-weight: 700; }
+.tablet header .printnote.bad { background: #ffd24a; color: #111; }
 .tablet .start {
   width: min(80vw, 560px);
   padding: 64px 24px;

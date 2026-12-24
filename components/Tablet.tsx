@@ -1,6 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { blePrinter } from "@/lib/print/blePrinter";
+import { drawPickupLabel } from "@/lib/print/drawPickupLabel";
+import { fullyPrinter, inFully } from "@/lib/print/fullyPrinter";
+import { buildLabelJob } from "@/lib/print/label";
+import { printerReady, sendLabel } from "@/lib/print/sendLabel";
 
 type Arrival = {
   id: number;
@@ -26,6 +31,8 @@ const CHIME_MS = 4000;
 const needsAlert = (a: { acknowledged: boolean; ready: boolean; voided: boolean }) => !a.acknowledged && (a.ready || a.voided);
 const UNREACHABLE_AFTER_MS = 10_000;
 const SYNC_STALE_AFTER_MS = 2 * 60_000;
+const PRINT_MESSAGE_MS = 4000;
+const HOLD_MS = 1800;
 
 export default function Tablet() {
   const [mode, setMode] = useState<Mode>("loading");
@@ -40,6 +47,32 @@ export default function Tablet() {
   const audio = useRef<AudioContext | null>(null);
   const lastOk = useRef(Date.now());
   const clockOffset = useRef(0);
+
+  // The label printer belongs to this tablet (Bluetooth), so whether there is one is known only here.
+  const [hasPrinter, setHasPrinter] = useState(false);
+  const [printNote, setPrintNote] = useState<{ text: string; bad: boolean } | null>(null);
+  const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const held = useRef(false);
+  useEffect(() => setHasPrinter(printerReady()), []);
+
+  const note = useCallback((text: string, bad = false) => {
+    setPrintNote({ text, bad });
+    if (noteTimer.current) clearTimeout(noteTimer.current);
+    noteTimer.current = setTimeout(() => setPrintNote(null), PRINT_MESSAGE_MS);
+  }, []);
+
+  /** One label. Never awaited by "Taking it out": a printer that is off only costs a short message. */
+  const printLabel = useCallback(async (restaurant: string, orderNumber: string, car: string) => {
+    try {
+      const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      await sendLabel(buildLabelJob(drawPickupLabel({ restaurant, orderNumber, car, time })));
+      setHasPrinter(true);
+      note(`Label printed: #${orderNumber}`);
+    } catch (error) {
+      note(error instanceof Error ? error.message : "PRINT FAILED", true);
+    }
+  }, [note]);
 
   const load = useCallback(async () => {
     try {
@@ -164,6 +197,38 @@ export default function Tablet() {
     load();
   }
 
+  // Tap the printer button: a test label (the first tap picks the printer). Hold it: choose another.
+  function printerDown() {
+    held.current = false;
+    holdTimer.current = setTimeout(async () => {
+      held.current = true;
+      if (inFully()) {
+        fullyPrinter.forget();
+        setHasPrinter(false);
+        note("Printer reset. Tap to connect again.");
+        return;
+      }
+      blePrinter.forget();
+      setHasPrinter(false);
+      try {
+        const name = await blePrinter.pair();
+        setHasPrinter(true);
+        note(`Printer: ${name}`);
+      } catch {
+        note("NO PRINTER CHOSEN", true);
+      }
+    }, HOLD_MS);
+  }
+  function printerUp() {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+    if (!held.current) printLabel(board?.location.name ?? "Curbside", "TEST", "Test label");
+  }
+  function printerCancel() {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  }
+
   async function pair(event: React.FormEvent) {
     event.preventDefault();
     setPairError(false);
@@ -215,6 +280,12 @@ export default function Tablet() {
       <header>
         <h1>{board?.location.name ?? "Curbside"} · curbside</h1>
         <p>
+          {printNote && <span className={`printnote${printNote.bad ? " bad" : ""}`} role="status">{printNote.text}</span>}
+          <button type="button" className={`printer${hasPrinter ? " on" : ""}`} onPointerDown={printerDown} onPointerUp={printerUp}
+            onPointerCancel={printerCancel} onPointerLeave={printerCancel} onContextMenu={(e) => e.preventDefault()}
+            title="Tap to print a test label. Hold to choose a different printer.">
+            {hasPrinter ? "Label printer on" : "Set up label printer"}
+          </button>
           {board && !signedOut ? `${board.arrivals.length} waiting` : ""}
           <time>{new Date(now).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
         </p>
@@ -261,7 +332,12 @@ export default function Tablet() {
               <p className="spot">{a.car}</p>
               <p className="wait">{minutes === 0 ? "Just arrived" : `Waiting ${minutes} min`}</p>
               {/* Not before the order is ready. If Toast has stopped updating, "ready" can't be trusted, so the button stays usable. */}
-              <button className="button" disabled={!a.ready && !a.voided && !syncStale} onClick={(e) => { e.stopPropagation(); act("take-out", a.id); }}>
+              <button className="button" disabled={!a.ready && !a.voided && !syncStale} onClick={(e) => {
+                e.stopPropagation();
+                // A label for the bag, on tablets that have a printer. Not for a cancelled order being cleared.
+                if (hasPrinter && !a.voided) printLabel(board!.location.name, a.orderNumber, a.car);
+                act("take-out", a.id);
+              }}>
                 {a.voided ? "Clear" : a.ready || syncStale ? "Taking it out" : "Wait until it’s ready"}
               </button>
             </article>
@@ -282,6 +358,7 @@ export default function Tablet() {
                 <span className="number">#{r.orderNumber}</span>
                 <span className="car">{r.car}</span>
                 <span className="ago">{ago === 0 ? "just now" : `${ago} min ago`}</span>
+                {hasPrinter && <button className="undo" onClick={() => printLabel(board.location.name, r.orderNumber, r.car)}>Label</button>}
                 <button className="undo" onClick={() => act("undo", r.id)}>Undo</button>
               </div>
             );

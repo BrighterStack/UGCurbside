@@ -123,6 +123,20 @@ untapped and stops once the card is tapped. Still to confirm on the real Android
 chime is loud enough at the pass, and that the screen stays on. If the browser refuses to keep the
 screen awake, the page shows a yellow notice telling staff to set the screen timeout to never.
 
+## Label printer
+
+A tablet with a Bluetooth label printer prints a label when staff tap "Taking it out": the
+restaurant, the order number, the guest's car and the time. The printing code is the kitchen timer
+tablet's (BaoTimer `src/lib/print`): TSPL, one bitmap, tested there against a CLABEL printer with
+50 x 30 mm labels. The label size is fixed in `lib/print/label.ts`.
+
+- Set up per tablet: tap "Set up label printer" at the top of the board. In Chrome on Android this
+  opens the Bluetooth picker; in Fully Kiosk (JavaScript Interface on) it uses the printer paired in
+  Android's Bluetooth settings. Tap again for a test label; hold to choose a different printer.
+- A tablet with no printer set up prints nothing. A printer that is off shows a short message and
+  never holds up "Taking it out". "Label" under "Just taken out" prints it again.
+- The server is not involved, and nothing about the label is stored.
+
 ## Alerts when Toast cannot be pulled
 
 The worker signs in to Toast when the keys change and every 5 minutes, and records what it finds
