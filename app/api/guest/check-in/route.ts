@@ -9,7 +9,10 @@ export async function POST(request: Request) {
   if (!sameOrigin(request)) return NextResponse.json({ ok: false, reason: "forbidden" }, { status: 403 });
   try {
     const body = await request.json().catch(() => null);
-    const car = typeof body?.car === "string" ? cleanCar(body.car) : "";
+    // Two boxes on the page, one line for staff: color first, as in "Blue Honda Civic".
+    const make = typeof body?.car === "string" ? cleanCar(body.car) : "";
+    const color = typeof body?.color === "string" ? cleanCar(body.color).slice(0, 30) : "";
+    const car = make ? cleanCar(`${color} ${make}`) : "";
     const orderToken = readGuest((await cookies()).get(GUEST_COOKIE)?.value);
     const before = orderToken ? await guestStatus(orderToken) : null;
     if (!orderToken || !before) {

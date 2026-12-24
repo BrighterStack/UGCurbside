@@ -91,6 +91,7 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
   const [orderNumber, setOrderNumber] = useState("");
   const [last4, setLast4] = useState("");
   const [car, setCar] = useState("");
+  const [color, setColor] = useState("");
   const [botToken, setBotToken] = useState<string | null>(null);
   const widgetEl = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
@@ -101,14 +102,23 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
   const phone = brand?.phone ?? null;
   const callUs = phone ? <a href={`tel:${phone.replace(/[^\d+]/g, "")}`}>{phone}</a> : <>the restaurant</>;
 
+  const filled = useRef(false);
+  const fillCar = useCallback((whole: string) => {
+    const [first, ...rest] = whole.trim().split(" ");
+    filled.current = true;
+    setColor(rest.length ? first : "");
+    setCar(rest.length ? rest.join(" ") : first);
+  }, []);
+
   const apply = useCallback((next: Status | null) => {
     setStatus(next);
     if (!next) setStep("find");
     else if (next.state === "matched") {
-      setCar((current) => current || next.car || "");
+      // The car on the order is one line, color first: split it once, if the guest has typed nothing yet.
+      if (!filled.current && next.car) fillCar(next.car);
       setStep("arrive");
     } else setStep("status");
-  }, []);
+  }, [fillCar]);
 
   const refresh = useCallback(async () => {
     try {
@@ -228,7 +238,7 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
 
   async function checkIn(event: React.FormEvent) {
     event.preventDefault();
-    const body = await post("/api/guest/check-in", { car });
+    const body = await post("/api/guest/check-in", { car, color });
     if (!body) return;
     if (body.reason === "session") apply(null);
     else if (body.status) apply(body.status);
@@ -239,6 +249,8 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
     setOrderNumber("");
     setLast4("");
     setCar("");
+    setColor("");
+    filled.current = false;
     setError(null);
     setChoosing(false);
     apply(null);
@@ -346,8 +358,12 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
         <form onSubmit={checkIn}>
           <p className="lead">Found it. Tell us what you&apos;re driving and we&apos;ll bring it out.</p>
           <label>
-            Your car
-            <input required maxLength={80} value={car} onChange={(e) => setCar(e.target.value)} placeholder="Color and make, like Blue Honda" />
+            Car
+            <input required maxLength={48} value={car} onChange={(e) => { filled.current = true; setCar(e.target.value); }} placeholder="Like Honda Civic" />
+          </label>
+          <label>
+            Color
+            <input required maxLength={30} value={color} onChange={(e) => { filled.current = true; setColor(e.target.value); }} placeholder="Like Blue" />
           </label>
           <button className="button" disabled={busy}>{busy ? "Sending…" : "I’m here"}</button>
           <button type="button" className="link" onClick={startOver}>Not your order?</button>
@@ -386,7 +402,7 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
                 <p className="small">Updates are running slow right now. If you&apos;ve been waiting a while, call us at {callUs}.</p>
               )}
               {!down && <p className="live"><span aria-hidden="true" />This page updates on its own</p>}
-              <button type="button" className="link" onClick={() => { setCar(status.car ?? ""); setStep("arrive"); }}>
+              <button type="button" className="link" onClick={() => { if (!filled.current && status.car) fillCar(status.car); setStep("arrive"); }}>
                 Change car
               </button>
             </>
