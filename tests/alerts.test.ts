@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { ALERT_AFTER_MS, AlertTracker, REMIND_EVERY_MS, sendAlert } from "../worker/alerts";
-import { handoffBody } from "../worker/handoffs";
+import { handoffBody, handoffRemovalBody } from "../worker/handoffs";
 
 test("a handoff sent to BunOS carries the order number and times, and nothing personal", () => {
   const body = handoffBody({
@@ -79,4 +79,13 @@ test("a guest-waiting alert has a fixed id per arrival, names the restaurant and
   const r = guestAlert({ arrival_id: 12, kind: "guest_waiting_no_tablet", slug: "bao", name: "Bao", order_number: "9", minutes: 10, repeat: 2 });
   assert.equal(r.id, "curbside-guest_waiting_no_tablet-12-r2", "each reminder is its own alert");
   assert.match(r.title, /still waiting, 10 min/);
+});
+
+test("a removed handoff is sent to BunOS under the id the handoff went out with", () => {
+  assert.deepEqual(handoffRemovalBody({
+    handoff_id: "7", slug: "bun", name: "Bun Burger", order_number: "42", business_date: 20261222, removed_at: new Date("2026-12-22T19:00:00Z"),
+  }), {
+    source: "curbside", type: "curbside_handoff_removed", id: "curbside-handoff-7", location_id: "bun", location_name: "Bun Burger",
+    order_number: "42", business_date: 20261222, removed_at: "2026-12-22T19:00:00.000Z",
+  });
 });

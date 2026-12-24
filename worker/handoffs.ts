@@ -53,3 +53,46 @@ export async function sendHandoffs(db: Pool, target: AlertTarget): Promise<{ sen
   }
   return { sent, problem: null };
 }
+
+export type HandoffRemoval = { handoff_id: string; slug: string; name: string; order_number: string; business_date: number; removed_at: Date };
+
+/**
+ * What BunOS receives when an admin removed a check-in whose handoff it already has. `id` is the
+ * id the handoff was sent under, so BunOS can drop that row from its reports.
+ */
+export function handoffRemovalBody(r: HandoffRemoval) {
+  return {
+    source: "curbside",
+    type: "curbside_handoff_removed",
+    id: `curbside-handoff-${r.handoff_id}`,
+    location_id: r.slug,
+    location_name: r.name,
+    order_number: r.order_number,
+    business_date: r.business_date,
+    removed_at: r.removed_at.toISOString(),
+  };
+}
+
+/** Sends the removals that are waiting. One BunOS refuses stays queued and is tried again next pass. */
+export async function sendHandoffRemovals(db: Pool, target: AlertTarget): Promise<{ sent: number; problem: string | null }> {
+  const { rows } = await db.query<HandoffRemoval>("SELECT * FROM worker_handoff_removals_pending()");
+  let sent = 0;
+  for (const r of rows) {
+    const body = handoffRemovalBody(r);
+    try {
+      const res = await fetch(target.url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${target.key}`, "Content-Type": "application/json", "Idempotency-Key": `${body.id}-removed` },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10_000),
+        redirect: "error",
+      });
+      if (!res.ok) return { sent, problem: `BunOS refused a handoff removal: HTTP ${res.status}` };
+    } catch {
+      return { sent, problem: "BunOS could not be reached" };
+    }
+    await db.query("SELECT worker_handoff_removal_sent($1)", [r.handoff_id]);
+    sent++;
+  }
+  return { sent, problem: null };
+}

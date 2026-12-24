@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { open } from "../lib/secret-box";
 import { type Alert, type AlertTarget, AlertTracker, type GuestAlertRow, guestAlert, sendAlert } from "./alerts";
-import { sendHandoffs } from "./handoffs";
+import { sendHandoffRemovals, sendHandoffs } from "./handoffs";
 import { ToastClient } from "./toast";
 import { writeOrders } from "./sync";
 
@@ -182,7 +182,11 @@ async function main() {
         // Reported every pass, also when there was nothing to send: a report that goes quiet reads
         // as "the worker has stopped" on the settings page.
         if (result.sent) lastHandoffsSent = `Last sent ${result.sent} handoff time(s) at ${new Date().toISOString().slice(11, 16)} UTC`;
-        await report("bunos:data", !result.problem, result.problem ?? lastHandoffsSent ?? "Nothing waiting to send");
+        // A check-in an admin removed after its handoff was sent: BunOS drops its copy too.
+        const removals = result.problem ? { sent: 0, problem: null } : await sendHandoffRemovals(db, settings.data);
+        if (removals.sent) console.log(`told BunOS to drop ${removals.sent} removed handoff(s)`);
+        const problem = result.problem ?? removals.problem;
+        await report("bunos:data", !problem, problem ?? lastHandoffsSent ?? "Nothing waiting to send");
       }
       if (Date.now() - lastCleanupAt > CLEANUP_EVERY_MS) {
         await db.query("SELECT nightly_cleanup()");

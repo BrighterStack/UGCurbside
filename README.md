@@ -180,6 +180,18 @@ If a BunOS handoff address and key are saved on the settings page, the worker PO
 `handoff_seconds` and `ready_at` are null when Toast never marked the order ready. Unsent rows are
 retried every pass and kept 7 days. BunOS needs an address that accepts this; it is not built here.
 
+An admin can remove a check-in on the orders page. If its handoff had not been sent, it never is.
+If it had, the worker POSTs a take-back to the same address, with `Idempotency-Key: <id>-removed`,
+and repeats it every pass (for up to 7 days) until BunOS answers 2xx:
+
+```json
+{ "source": "curbside", "type": "curbside_handoff_removed", "id": "curbside-handoff-7",
+  "location_id": "bun", "location_name": "Bun Burger", "order_number": "42", "business_date": 20261222,
+  "removed_at": "2026-12-22T19:00:00.000Z" }
+```
+
+BunOS should delete the handoff it stored under that `id`, and answer 2xx also when it has none.
+
 A finished order clears from the guest's phone 10 minutes after it was taken out, so opening the
 link again shows the order form.
 

@@ -421,6 +421,19 @@ test("an admin can remove a check-in: gone from the page, the tablet and the han
   assert.match((await owner.query("SELECT what FROM admin_events ORDER BY id DESC LIMIT 1")).rows[0].what, /removed the check-in for order #77 at bao/);
   assert.equal((await web.query("SELECT web_admin_remove_arrival($1, 'boss@example.com') AS r", [arrival])).rows[0].r, false, "already gone");
   await assert.rejects(worker.query("SELECT web_admin_remove_arrival(1, 'x')"), /permission denied/);
+
+  // One whose handoff BunOS already has: the take-back is queued for the worker, until BunOS accepts it.
+  const again = (await owner.query("INSERT INTO arrivals (order_id, location_id, spot, car) VALUES ($1, 2, '', 'Blue Honda') RETURNING id", [order])).rows[0].id;
+  const sent = (await owner.query(
+    `INSERT INTO handoffs (arrival_id, location_id, order_number, business_date, arrived_at, taken_out_at, wait_seconds, sent_at)
+     VALUES ($1, 2, '77', current_business_date(2::smallint), now(), now(), 0, now()) RETURNING id`, [again])).rows[0].id;
+  await web.query("SELECT web_admin_remove_arrival($1, 'boss@example.com')", [again]);
+  const pending = (await worker.query("SELECT * FROM worker_handoff_removals_pending()")).rows;
+  assert.deepEqual(pending.map((r) => [r.handoff_id, r.slug, r.order_number]), [[sent, "bao", "77"]]);
+  await worker.query("SELECT worker_handoff_removal_sent($1)", [sent]);
+  assert.equal((await worker.query("SELECT * FROM worker_handoff_removals_pending()")).rows.length, 0);
+  await assert.rejects(web.query("SELECT * FROM worker_handoff_removals_pending()"), /permission denied/);
+  await assert.rejects(worker.query("SELECT * FROM handoff_removals"), /permission denied/);
   await owner.query("DELETE FROM orders WHERE id = $1", [order]);
 });
 
