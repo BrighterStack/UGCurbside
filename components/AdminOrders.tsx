@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 type Order = {
   number: string; status: "preparing" | "ready" | "picked_up" | "voided"; expectedAt: string | null; readyAt: string | null;
-  updatedAt: string; car: string | null; checkedInAt: string | null; seenAt: string | null; takenOutAt: string | null;
+  updatedAt: string; car: string | null; arrivalId: number | null; checkedInAt: string | null; seenAt: string | null; takenOutAt: string | null;
 };
 type Location = { slug: string; name: string; accent: string; syncing: boolean; toastLastSyncAt: string | null; tabletLastSeenAt: string | null; orders: Order[] };
 type Data = {
@@ -39,6 +39,7 @@ function stage(o: Order): { label: string; tone: "" | "on" | "off" | "wait" } {
 export default function AdminOrders({ admin }: { admin: string }) {
   const [data, setData] = useState<Data | null>(null);
   const [failed, setFailed] = useState(false);
+  const [removing, setRemoving] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -55,6 +56,20 @@ export default function AdminOrders({ admin }: { admin: string }) {
       setFailed(true);
     }
   }, []);
+
+  async function remove(o: Order, restaurant: string) {
+    if (!o.arrivalId) return;
+    if (!window.confirm(`Remove the check-in for order #${o.number} at ${restaurant}?\n\nIt comes off the tablet and out of the numbers. This cannot be undone.`)) return;
+    setRemoving(o.arrivalId);
+    try {
+      const res = await fetch("/api/admin/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "remove_arrival", id: o.arrivalId }) });
+      if (!res.ok) throw new Error("failed");
+    } catch {
+      setFailed(true);
+    }
+    await load();
+    setRemoving(null);
+  }
 
   useEffect(() => {
     load();
@@ -108,7 +123,7 @@ export default function AdminOrders({ admin }: { admin: string }) {
             {arrived.length === 0 ? <p className="meta">No guest has checked in yet today.</p> : (
               <div className="scroll">
                 <table>
-                  <thead><tr><th>Order</th><th>Status</th><th>Due</th><th>Ready</th><th>Arrived</th><th>Car</th><th>Wait</th><th>Handoff</th></tr></thead>
+                  <thead><tr><th>Order</th><th>Status</th><th>Due</th><th>Ready</th><th>Arrived</th><th>Car</th><th>Wait</th><th>Handoff</th><th aria-label="Remove" /></tr></thead>
                   <tbody>
                     {arrived.map((o) => {
                       const s = stage(o);
@@ -123,6 +138,7 @@ export default function AdminOrders({ admin }: { admin: string }) {
                           <td>{o.car ?? ""}</td>
                           <td>{wait === null ? "" : `${mins(wait)}${o.takenOutAt ? "" : " so far"}`}</td>
                           <td>{(() => { const h = o.status === "voided" ? null : handoff(o, data.now); return h === null ? "" : `${mins(h)}${o.takenOutAt ? "" : " so far"}`; })()}</td>
+                          <td><button type="button" className="btn danger" style={{ padding: "4px 10px", fontSize: "0.85rem" }} disabled={removing === o.arrivalId} onClick={() => remove(o, l.name)}>{removing === o.arrivalId ? "Removing…" : "Remove"}</button></td>
                         </tr>
                       );
                     })}

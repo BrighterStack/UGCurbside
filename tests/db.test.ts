@@ -292,7 +292,7 @@ test("the admin orders page lists today's orders and arrivals, and nothing perso
   assert.ok(taken.checkedInAt && taken.takenOutAt);
   assert.equal(bun.orders.find((o: { number: string }) => o.number === "42").status, "voided");
   assert.equal(page.locations.find((l: { slug: string }) => l.slug === "bao").orders.length, 2);
-  assert.deepEqual(Object.keys(taken).sort(), ["car", "checkedInAt", "expectedAt", "number", "readyAt", "seenAt", "spot", "status", "takenOutAt", "updatedAt"]);
+  assert.deepEqual(Object.keys(taken).sort(), ["arrivalId", "car", "checkedInAt", "expectedAt", "number", "readyAt", "seenAt", "spot", "status", "takenOutAt", "updatedAt"]);
   assert.ok(!JSON.stringify(page).includes("5550"), "no phone digits");
 });
 
@@ -401,6 +401,27 @@ test("admins, restaurants, logos and tablets from the settings page", { skip }, 
   assert.ok(await board("tok-paired"));
   assert.equal(await one("web_admin_revoke_tablet($1, 'boss@example.test')", [tablet]), true);
   assert.equal(await board("tok-paired"), null);
+});
+
+test("an admin can remove a check-in: gone from the page, the tablet and the handoff times", { skip }, async () => {
+  const order = (await owner.query(
+    `INSERT INTO orders (location_id, toast_order_guid, order_number, business_date, status)
+     VALUES (2, 'remove-me', '77', current_business_date(2::smallint), 'preparing') RETURNING id`)).rows[0].id;
+  const arrival = (await owner.query("INSERT INTO arrivals (order_id, location_id, spot, car) VALUES ($1, 2, '', 'Blue Honda') RETURNING id", [order])).rows[0].id;
+  await owner.query(
+    `INSERT INTO handoffs (arrival_id, location_id, order_number, business_date, arrived_at, taken_out_at, wait_seconds)
+     VALUES ($1, 2, '77', current_business_date(2::smallint), now(), now(), 0)`, [arrival]);
+  const listed = async () => (await web.query("SELECT web_admin_orders() AS o")).rows[0].o.locations
+    .find((l: { slug: string }) => l.slug === "bao").orders.find((o: { number: string }) => o.number === "77");
+  assert.equal((await listed()).arrivalId, Number(arrival));
+
+  assert.equal((await web.query("SELECT web_admin_remove_arrival($1, 'boss@example.com') AS r", [arrival])).rows[0].r, true);
+  assert.equal((await listed()).checkedInAt, null, "the order stays, the check-in is gone");
+  assert.equal((await owner.query("SELECT count(*)::int AS n FROM handoffs WHERE arrival_id = $1", [arrival])).rows[0].n, 0);
+  assert.match((await owner.query("SELECT what FROM admin_events ORDER BY id DESC LIMIT 1")).rows[0].what, /removed the check-in for order #77 at bao/);
+  assert.equal((await web.query("SELECT web_admin_remove_arrival($1, 'boss@example.com') AS r", [arrival])).rows[0].r, false, "already gone");
+  await assert.rejects(worker.query("SELECT web_admin_remove_arrival(1, 'x')"), /permission denied/);
+  await owner.query("DELETE FROM orders WHERE id = $1", [order]);
 });
 
 test("overnight: stats are kept, orders and arrivals are deleted", { skip }, async () => {

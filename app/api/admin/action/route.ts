@@ -42,6 +42,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, orders: await call("web_admin_orders()", []) }, { headers: { "Cache-Control": "no-store" } });
     }
 
+    if (action === "remove_arrival") {
+      const id = Number(body?.id);
+      if (!Number.isSafeInteger(id) || id <= 0) return fail("Unknown check-in.");
+      // False when it was already gone (removed by someone else, or wiped overnight): the page just reloads.
+      await call("web_admin_remove_arrival($1, $2)", [id, admin]);
+      return NextResponse.json({ ok: true });
+    }
+
     if (action === "set_phone_check") {
       await call("web_admin_set_setting('require_phone_last4', $1, $2)", [body?.on === true ? "true" : "false", admin]);
       return NextResponse.json({ ok: true });
