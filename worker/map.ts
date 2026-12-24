@@ -32,12 +32,37 @@ export type ToastOrder = {
     /** OPEN until the check is paid; then PAID or CLOSED. */
     paymentStatus?: string | null;
     totalAmount?: number | null;
-    selections?: Array<{
-      voided?: boolean | null;
-      fulfillmentStatus?: string | null;
-    }> | null;
+    selections?: Array<ToastSelection> | null;
   }> | null;
 };
+
+/** An item on a check, or a choice inside one (a combo's side, a sandwich's toppings). */
+type ToastSelection = {
+  voided?: boolean | null;
+  fulfillmentStatus?: string | null;
+  displayName?: string | null;
+  salesCategory?: { guid?: string | null } | null;
+  modifiers?: Array<ToastSelection> | null;
+};
+
+/**
+ * Toast's sales categories that mean "this is a drink", by their Toast id (the key cannot read
+ * their names). Bao: Drinks. Bun Burger: Drinks, and the "... + Side + Drink" combos, whose drink
+ * is part of the combo and not a line of its own.
+ */
+export const DRINK_SALES_CATEGORIES = new Set([
+  "e56da60e-e279-4d6b-8f71-5ff13a72367b",
+  "af605238-52e2-4527-9f69-55e1b84bf0d8",
+  "504eea0a-6e05-4a0c-86ed-0a700fe66756",
+]);
+
+/** A drink, a combo that comes with one, or an item with a drink among its choices. */
+function isDrink(s: ToastSelection, depth = 0): boolean {
+  if (!s || s.voided) return false;
+  if (DRINK_SALES_CATEGORIES.has(s.salesCategory?.guid ?? "")) return true;
+  if (typeof s.displayName === "string" && /\+\s*drink\b/i.test(s.displayName)) return true;
+  return depth < 3 && Array.isArray(s.modifiers) && s.modifiers.some((m) => isDrink(m, depth + 1));
+}
 
 export type OrderRow = {
   toastOrderGuid: string;
@@ -45,6 +70,8 @@ export type OrderRow = {
   businessDate: number;
   phoneLast4: string | null;
   car: string | null;
+  /** Yes or no only; which drink, and everything else ordered, is not kept. */
+  hasDrinks: boolean;
   expectedPickupAt: string | null;
   status: "preparing" | "ready" | "voided";
   /** False only when Toast says a check with something owing on it is still open. Never an amount. */
@@ -94,6 +121,7 @@ export function mapOrder(order: ToastOrder, leftOut: ReadonlySet<string> = new S
     businessDate: order.businessDate as number,
     phoneLast4: digits ? digits.slice(-4) : null,
     car: car || null,
+    hasDrinks: selections.some((s) => isDrink(s)),
     expectedPickupAt: promised ? new Date(Date.parse(promised.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"))).toISOString() : null,
     status,
     // A check with nothing on it (a comp, or one not rung in yet) has nothing to pay.

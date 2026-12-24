@@ -29,6 +29,8 @@ export interface PickupLabel {
   car: string;
   /** e.g. "2:32 PM". */
   time: string;
+  /** The order has a drink: printed large, so it is not left behind. */
+  drinks?: boolean;
 }
 
 /**

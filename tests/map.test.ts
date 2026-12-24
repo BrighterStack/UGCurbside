@@ -18,6 +18,7 @@ test("keeps only the curbside fields", () => {
     businessDate: 20261221,
     phoneLast4: "4567",
     car: "Blue Honda Civic",
+    hasDrinks: false,
     expectedPickupAt: "2026-12-21T18:30:00.000Z",
     status: "preparing",
     paid: true,
@@ -71,4 +72,16 @@ test("malformed orders are skipped, not thrown", () => {
 test("car text is cleaned: no phone numbers, control or direction characters", () => {
   const order = { ...base, curbsidePickupInfo: { transportColor: "Red\u202E", transportDescription: "Jeep call 5551234567 e\u0301\u0301\u0301" } };
   assert.equal(mapOrder(order)?.car, "Red Jeep call \u00e9");
+});
+
+test("an order has drinks when it has a drink, a combo with one, or a drink among an item's choices", () => {
+  const drinks = (selections: NonNullable<NonNullable<ToastOrder["checks"]>[number]["selections"]>) =>
+    mapOrder({ ...base, checks: [{ selections }] })?.hasDrinks;
+  const drink = { salesCategory: { guid: "af605238-52e2-4527-9f69-55e1b84bf0d8" }, displayName: "Fountain Soda" };
+  assert.equal(drinks([{ displayName: "Classic Burger", salesCategory: { guid: "429c893a-8394-4f1c-8b3c-fd2da56fa456" } }]), false);
+  assert.equal(drinks([{ displayName: "Classic Burger" }, drink]), true);
+  assert.equal(drinks([{ displayName: "Sandwich + Side + Drink" }]), true, "a combo that comes with a drink");
+  assert.equal(drinks([{ displayName: "Kids Meal", modifiers: [{ displayName: "Fries" }, drink] }]), true, "a drink chosen inside an item");
+  assert.equal(drinks([{ ...drink, voided: true }, { displayName: "Fries" }]), false, "a voided drink does not count");
+  assert.equal(drinks([{ displayName: "CHICKEN LUNCH SPECIAL COMBO" }]), false, "a combo with no drink in it");
 });

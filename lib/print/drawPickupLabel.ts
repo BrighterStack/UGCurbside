@@ -13,7 +13,7 @@ const FONT = `"sans-serif-condensed", "Roboto Condensed", "Arial Narrow", sans-s
 /** Kept clear on every side: the printer does not land each label exactly. */
 const MARGIN = 12;
 const BANNER_SHARE = 0.2;
-const NUMBER_SHARE = 0.4;
+const NUMBER_SHARE = 0.36;
 const CAR_SHARE = 0.15;
 const GAP_SHARE = 0.05;
 
@@ -66,6 +66,8 @@ export function drawPickupLabel(label: PickupLabel): MonoImage {
   ctx.fillStyle = "#000";
   ctx.textAlign = "center";
   const number = `#${tidy(label.orderNumber)}`;
+  // With a drink, the bottom strip of the label is a black bar saying so.
+  const drinksHeight = label.drinks ? Math.round(height * 0.2) : 0;
   const car = tidy(label.car).toUpperCase();
   const numberFont = fit(ctx, number, inner, height * NUMBER_SHARE);
   const numberRise = ascent(ctx, number);
@@ -74,13 +76,24 @@ export function drawPickupLabel(label: PickupLabel): MonoImage {
   const gap = car ? height * GAP_SHARE : 0;
 
   const top = MARGIN + bannerHeight;
-  const room = height - MARGIN - top;
+  const room = height - MARGIN - top - drinksHeight;
   const numberBaseline = top + (room - (numberRise + gap + carRise)) / 2 + numberRise;
   ctx.font = numberFont;
   ctx.fillText(number, width / 2, numberBaseline);
   if (car) {
     ctx.font = carFont;
     ctx.fillText(car, width / 2, numberBaseline + gap + carRise);
+  }
+
+  if (label.drinks) {
+    const y = height - MARGIN - drinksHeight + 4;
+    ctx.fillStyle = "#000";
+    ctx.beginPath();
+    ctx.roundRect(MARGIN, y, inner, drinksHeight - 4, 8);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    fit(ctx, "+ DRINKS", inner - 24, (drinksHeight - 4) * 0.7);
+    ctx.fillText("+ DRINKS", width / 2, y + (drinksHeight - 4 + ascent(ctx, "+ DRINKS")) / 2);
   }
 
   // Anything darker than mid-grey prints.

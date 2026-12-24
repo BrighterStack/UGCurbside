@@ -15,9 +15,11 @@ type Arrival = {
   acknowledged: boolean;
   ready: boolean;
   voided: boolean;
+  /** The order has a drink to bring out with the bag. */
+  drinks?: boolean;
 };
 /** Taken out in the last 5 minutes: can still be undone. */
-type Recent = { id: number; orderNumber: string; car: string; takenOutAt: string };
+type Recent = { id: number; orderNumber: string; car: string; takenOutAt: string; drinks?: boolean };
 type Board = { location: { slug: string; name: string }; serverTime: string; lastSyncAt: string | null; arrivals: Arrival[]; recent?: Recent[] };
 type Mode = "loading" | "unpaired" | "idle" | "running";
 
@@ -65,11 +67,11 @@ export default function Tablet() {
   }, []);
 
   /** One label. Never awaited by "Taking it out": a printer that is off only costs a short message. */
-  const printLabel = useCallback(async (restaurant: string, orderNumber: string, car: string) => {
+  const printLabel = useCallback(async (restaurant: string, orderNumber: string, car: string, drinks = false) => {
     try {
       setPrintNote({ text: "Connecting to the printer…", bad: false });
       const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-      await sendLabel(buildLabelJob(drawPickupLabel({ restaurant, orderNumber, car, time })));
+      await sendLabel(buildLabelJob(drawPickupLabel({ restaurant, orderNumber, car, time, drinks })));
       setHasPrinter(true);
       note(`Label printed: #${orderNumber}`);
     } catch (error) {
@@ -344,12 +346,13 @@ export default function Tablet() {
                 {a.voided ? <span className="badge cancelled">Cancelled</span> : a.ready ? <span className="badge">Ready</span> : <span className="badge preparing">Not ready yet</span>}
               </div>
               <p className="spot">{a.car}</p>
+              {a.drinks && <p className="drinks">Drinks</p>}
               <p className="wait">{minutes === 0 ? "Just arrived" : `Waiting ${minutes} min`}</p>
               {/* Not before the order is ready. If Toast has stopped updating, "ready" can't be trusted, so the button stays usable. */}
               <button className="button" disabled={!a.ready && !a.voided && !syncStale} onClick={(e) => {
                 e.stopPropagation();
                 // A label for the bag, on tablets that have a printer. Not for a cancelled order being cleared.
-                if (hasPrinter && !a.voided) printLabel(board!.location.name, a.orderNumber, a.car);
+                if (hasPrinter && !a.voided) printLabel(board!.location.name, a.orderNumber, a.car, a.drinks);
                 act("take-out", a.id);
               }}>
                 {a.voided ? "Clear" : a.ready || syncStale ? "Taking it out" : "Wait until it’s ready"}
@@ -372,7 +375,7 @@ export default function Tablet() {
                 <span className="number">#{r.orderNumber}</span>
                 <span className="car">{r.car}</span>
                 <span className="ago">{ago === 0 ? "just now" : `${ago} min ago`}</span>
-                {hasPrinter && <button className="undo" onClick={() => printLabel(board.location.name, r.orderNumber, r.car)}>Label</button>}
+                {hasPrinter && <button className="undo" onClick={() => printLabel(board.location.name, r.orderNumber, r.car, r.drinks)}>Label</button>}
                 <button className="undo" onClick={() => act("undo", r.id)}>Undo</button>
               </div>
             );

@@ -23,14 +23,15 @@ export async function writeOrders(db: Pool, locationId: number, businessDate: nu
       try {
       await client.query(
         `INSERT INTO orders (location_id, toast_order_guid, order_number, business_date, phone_last4, car,
-                             expected_pickup_at, status, ready_at, paid)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $8 = 'ready' THEN now() END, $9)
+                             expected_pickup_at, status, ready_at, paid, has_drinks)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $8 = 'ready' THEN now() END, $9, $10)
          ON CONFLICT (location_id, toast_order_guid) DO UPDATE SET
            order_number = EXCLUDED.order_number,
            phone_last4 = EXCLUDED.phone_last4,
            car = EXCLUDED.car,
            expected_pickup_at = EXCLUDED.expected_pickup_at,
            paid = EXCLUDED.paid,
+           has_drinks = EXCLUDED.has_drinks,
            -- "picked up" is set by the tablet; Toast can only override it by voiding the order.
            status = CASE WHEN orders.status = 'picked_up' AND EXCLUDED.status <> 'voided'
                          THEN orders.status ELSE EXCLUDED.status END,
@@ -38,7 +39,7 @@ export async function writeOrders(db: Pool, locationId: number, businessDate: nu
                            ELSE orders.ready_at END,
            updated_at = now()`,
         [locationId, row.toastOrderGuid, row.orderNumber, row.businessDate, row.phoneLast4, row.car,
-         row.expectedPickupAt, row.status, row.paid],
+         row.expectedPickupAt, row.status, row.paid, row.hasDrinks],
       );
         await client.query("RELEASE SAVEPOINT one_order");
         written++;
