@@ -359,11 +359,11 @@ export default function GuestFlow(props: { slug: string | null; brands: Brand[];
           <p className="lead">Found it. Tell us what you&apos;re driving and we&apos;ll bring it out.</p>
           <label>
             Car
-            <input required maxLength={48} value={car} onChange={(e) => { filled.current = true; setCar(e.target.value); }} placeholder="Like Honda Civic" />
+            <input required maxLength={48} value={car} onChange={(e) => { filled.current = true; setCar(e.target.value); }} placeholder="Example: Honda Civic" />
           </label>
           <label>
             Color
-            <input required maxLength={30} value={color} onChange={(e) => { filled.current = true; setColor(e.target.value); }} placeholder="Like Blue" />
+            <input required maxLength={30} value={color} onChange={(e) => { filled.current = true; setColor(e.target.value); }} placeholder="Example: Blue" />
           </label>
           <button className="button" disabled={busy}>{busy ? "Sending…" : "I’m here"}</button>
           <button type="button" className="link" onClick={startOver}>Not your order?</button>
