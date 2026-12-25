@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { open } from "../lib/secret-box";
-import { type Alert, type AlertTarget, AlertTracker, type GuestAlertRow, guestAlert, sendAlert } from "./alerts";
+import { type Alert, type AlertTarget, AlertTracker, HandoffSendWatch, type GuestAlertRow, guestAlert, sendAlert } from "./alerts";
 import { sendHandoffRemovals, sendHandoffs } from "./handoffs";
 import { ToastClient } from "./toast";
 import { writeOrders } from "./sync";
@@ -58,6 +58,7 @@ const GUEST_ALERTS_EVERY_MS = 5_000;
 async function main() {
   const db = new Pool({ connectionString: env("WORKER_DATABASE_URL"), max: 3 });
   const tracker = new AlertTracker();
+  const handoffWatch = new HandoffSendWatch();
   const state = new Map<number, SyncState>();
   let toast: ToastClient | null = null;
   let keysInUse: string | null = null; // null until the first look, so the first pass always says where it stands
@@ -187,6 +188,9 @@ async function main() {
         if (removals.sent) console.log(`told BunOS to drop ${removals.sent} removed handoff(s)`);
         const problem = result.problem ?? removals.problem;
         await report("bunos:data", !problem, problem ?? lastHandoffsSent ?? "Nothing waiting to send");
+        // Refused for 10 minutes (a wrong key, most often): say so through the alerts address.
+        const refused = handoffWatch.observe(!problem, problem ?? "");
+        if (refused) await deliver(settings.alerts, refused);
       }
       if (Date.now() - lastCleanupAt > CLEANUP_EVERY_MS) {
         await db.query("SELECT nightly_cleanup()");

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { ALERT_AFTER_MS, AlertTracker, REMIND_EVERY_MS, sendAlert } from "../worker/alerts";
+import { HandoffSendWatch, ALERT_AFTER_MS, AlertTracker, REMIND_EVERY_MS, sendAlert } from "../worker/alerts";
 import { handoffBody, handoffRemovalBody } from "../worker/handoffs";
 
 test("a handoff sent to BunOS carries the order number and times, and nothing personal", () => {
@@ -88,4 +88,23 @@ test("a removed handoff is sent to BunOS under the id the handoff went out with"
     source: "curbside", type: "curbside_handoff_removed", id: "curbside-handoff-7", location_id: "bun", location_name: "Bun Burger",
     order_number: "42", business_date: 20261222, removed_at: "2026-12-22T19:00:00.000Z",
   });
+});
+
+test("refused handoff times alert after 10 minutes, remind every 6 hours, and say when they flow again", () => {
+  const watch = new HandoffSendWatch();
+  const min = 60_000;
+  assert.equal(watch.observe(true, "", 0), null);
+  assert.equal(watch.observe(false, "BunOS refused a handoff: HTTP 401", 1 * min), null, "not in the first 10 minutes");
+  const first = watch.observe(false, "BunOS refused a handoff: HTTP 401", 12 * min);
+  assert.equal(first?.type, "bunos_handoffs_refused");
+  assert.match(first!.title, /11 min: the key is wrong/);
+  assert.match(first!.detail, /both BunOS key boxes/);
+  assert.equal(first!.slug, null);
+  assert.equal(watch.observe(false, "BunOS refused a handoff: HTTP 401", 60 * min), null, "no repeat inside 6 hours");
+  assert.match(watch.observe(false, "BunOS refused a handoff: HTTP 401", 12 * min + 6 * 60 * min)!.title, /6 hours/);
+  assert.equal(watch.observe(true, "", 13 * 60 * min)?.type, "bunos_handoffs_recovered");
+  assert.equal(watch.observe(true, "", 14 * 60 * min), null);
+  const other = new HandoffSendWatch();
+  other.observe(false, "BunOS could not be reached", 0);
+  assert.match(other.observe(false, "BunOS could not be reached", 10 * min)!.title, /have not reached BunOS for 10 min/);
 });

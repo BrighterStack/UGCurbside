@@ -8,7 +8,8 @@ export const REMIND_EVERY_MS = 30 * 60_000;
 
 export type Alert = {
   id: string;
-  type: "toast_sync_failed" | "toast_sync_recovered" | "guest_waiting_no_tablet" | "guest_waiting_after_ready" | "test";
+  type: "toast_sync_failed" | "toast_sync_recovered" | "guest_waiting_no_tablet" | "guest_waiting_after_ready"
+    | "bunos_handoffs_refused" | "bunos_handoffs_recovered" | "test";
   /** The restaurant, or null when the alert is about no one restaurant (a test). */
   slug: string | null;
   name: string | null;
@@ -78,6 +79,49 @@ export class AlertTracker {
   /** Forget restaurants that no longer sync, so a removed Toast ID does not alert forever. */
   keepOnly(slugs: string[]) {
     for (const slug of this.watches.keys()) if (!slugs.includes(slug)) this.watches.delete(slug);
+  }
+}
+
+export const HANDOFFS_ALERT_AFTER_MS = 10 * 60_000;
+export const HANDOFFS_REMIND_EVERY_MS = 6 * 60 * 60_000;
+
+/**
+ * Watches the sending of handoff times to BunOS. BunOS has one key for alerts and handoffs, and a
+ * new key made there cancels the old one at once, so a key saved in only one box here leaves the
+ * handoffs refused while everything else looks fine. Tell it after every pass; it answers with an
+ * alert after 10 minutes of refusals, a reminder every 6 hours, and one when sending works again.
+ */
+export class HandoffSendWatch {
+  private failingSince: number | null = null;
+  private alertedAt: number | null = null;
+
+  observe(ok: boolean, problem: string, now: number = Date.now()): Alert | null {
+    const make = (type: Alert["type"], title: string, detail: string): Alert =>
+      ({ id: randomUUID(), type, slug: null, name: null, title, detail, createdAt: new Date(now).toISOString() });
+    if (ok) {
+      const wasAlerted = this.alertedAt !== null;
+      this.failingSince = null;
+      this.alertedAt = null;
+      return wasAlerted
+        ? make("bunos_handoffs_recovered", "Curbside: BunOS is accepting handoff times again", "The handoff times that were waiting are being sent now, under their own dates.")
+        : null;
+    }
+    this.failingSince ??= now;
+    const due = now - this.failingSince >= HANDOFFS_ALERT_AFTER_MS && (this.alertedAt === null || now - this.alertedAt >= HANDOFFS_REMIND_EVERY_MS);
+    if (!due) return null;
+    this.alertedAt = now;
+    const minutes = Math.round((now - this.failingSince) / 60_000);
+    const waited = minutes >= 120 ? `${Math.round(minutes / 60)} hours` : `${minutes} min`;
+    const wrongKey = /HTTP 40[13]\b/.test(problem);
+    return make(
+      "bunos_handoffs_refused",
+      wrongKey
+        ? `Curbside: BunOS has refused handoff times for ${waited}: the key is wrong`
+        : `Curbside: handoff times have not reached BunOS for ${waited}`,
+      wrongKey
+        ? "A new curbside key was probably made in BunOS. Paste the current key into both BunOS key boxes on the Curbside settings page. Handoff times are kept for 7 days and sent once the key is right; until then BunOS reports have none."
+        : `${problem}. Handoff times are kept for 7 days and sent once BunOS takes them; until then BunOS reports have none.`,
+    );
   }
 }
 
